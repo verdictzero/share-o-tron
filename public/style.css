@@ -17,6 +17,7 @@ body {
     background: white;
     border-radius: 10px;
     box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+    border: 4px solid #2d3748;
     overflow: hidden;
 }
 
