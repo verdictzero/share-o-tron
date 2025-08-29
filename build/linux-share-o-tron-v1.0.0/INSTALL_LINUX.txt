@@ -1,0 +1,13 @@
+Share-O-Tron Linux Installation
+==============================
+
+Automated Installation:
+  ./install.sh
+
+Manual Installation:
+  1. Install Node.js: curl -fsSL https://deb.nodesource.com/setup_18.x | sudo -E bash -
+  2. Install Node.js: sudo apt-get install -y nodejs
+  3. Install dependencies: npm install --production
+  4. Start server: ./start_server.sh
+
+Access: http://localhost:3000

@@ -1,0 +1,15 @@
+Share-O-Tron macOS Installation
+==============================
+
+Prerequisites:
+  Install Homebrew: /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+
+Automated Installation:
+  ./install.sh
+
+Manual Installation:
+  1. Install Node.js: brew install node
+  2. Install dependencies: npm install --production
+  3. Start server: ./start_server.sh
+
+Access: http://localhost:3000

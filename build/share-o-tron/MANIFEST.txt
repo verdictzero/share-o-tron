@@ -1,0 +1,40 @@
+Share-O-Tron v1.0.0 - File Manifest
+Generated on Fri Aug 22 11:15:12 AM EDT 2025
+
+CORE FILES:
+- package.json          Node.js package configuration
+- server.js             Main application server
+- config.js             Configuration management
+- auth.js               Authentication system
+- git-manager.js        Git operations manager
+
+WEB INTERFACE:
+- public/index.html     Main web interface
+- public/admin.html     Admin panel
+- public/app.js         Frontend JavaScript
+- public/admin.js       Admin panel JavaScript
+- public/style.css      Stylesheet
+
+SCRIPTS:
+- install.sh            Automated installation script
+- start_server.sh       Start server script
+- stop_server.sh        Stop server script
+- install_service.sh    System service installer
+- uninstall_service.sh  System service uninstaller
+- install-cli.sh        CLI tool installer
+
+CLI TOOL:
+- sot-git              CLI bridge for remote Git operations
+
+DOCUMENTATION:
+- README.md            Package overview and quick start
+- INSTALLATION.md      Detailed installation guide
+- CLI_USAGE.md         CLI tool usage guide
+- startup_alternatives.md  Service configuration options
+- MANIFEST.txt         This file list
+
+INSTALLATION:
+Run './install.sh' for automated installation or see INSTALLATION.md for manual setup.
+
+SUPPORT:
+Check documentation files and log files for troubleshooting.

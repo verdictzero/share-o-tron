@@ -1,0 +1,9 @@
+
+> share-o-tron@1.0.0 start
+> node server.js
+
+Share-O-Tron server running at http://0.0.0.0:3000
+Accessible from any device on your LAN
+Admin panel: http://0.0.0.0:3000/admin.html
+Enhanced Git support enabled
+CLI Bridge API available at /api/cli/*

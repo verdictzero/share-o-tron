@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Share-O-Tron File Manager</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Share-O-Tron</h1>
+            <div class="breadcrumb" id="breadcrumb"></div>
+        </header>
+
+        <div class="toolbar">
+            <button onclick="createFolder()">New Folder</button>
+            <input type="file" id="uploadInput" multiple style="display: none" onchange="uploadFiles()">
+            <input type="file" id="uploadFolderInput" webkitdirectory style="display: none" onchange="uploadFolder()">
+            <div class="upload-dropdown">
+                <button onclick="toggleUploadMenu()" class="upload-btn-main">
+                    Upload ▼
+                </button>
+                <div class="upload-menu" id="uploadMenu" style="display: none;">
+                    <button onclick="document.getElementById('uploadInput').click(); toggleUploadMenu();">📄 Upload Files</button>
+                    <button onclick="document.getElementById('uploadFolderInput').click(); toggleUploadMenu();">📁 Upload Folder</button>
+                </div>
+            </div>
+            <button onclick="refreshView()" id="refreshBtn">Refresh</button>
+            
+            <!-- Auto-refresh controls -->
+            <div class="auto-refresh-controls">
+                <button onclick="toggleAutoRefresh()" id="autoRefreshBtn" class="auto-refresh-toggle">
+                    <span id="autoRefreshIcon">⏸️</span> Auto Refresh
+                </button>
+                <select id="refreshInterval" onchange="updateRefreshInterval()" class="refresh-interval">
+                    <option value="5000">5s</option>
+                    <option value="10000" selected>10s</option>
+                    <option value="30000">30s</option>
+                    <option value="60000">1m</option>
+                    <option value="300000">5m</option>
+                </select>
+            </div>
+            
+            <select id="folderSelect" onchange="switchFolder()">
+                <option value="">Select Shared Folder</option>
+            </select>
+            
+            <!-- Last updated indicator -->
+            <div class="last-updated" id="lastUpdated">
+                <span class="update-time">Last updated: Never</span>
+            </div>
+        </div>
+
+        <div class="file-list" id="fileList">
+            <div class="loading">Loading...</div>
+        </div>
+
+        <!-- Upload Progress Panel -->
+        <div class="upload-panel" id="uploadPanel" style="display: none;">
+            <div class="upload-header">
+                <h4>File Uploads</h4>
+                <button onclick="clearCompletedUploads()" class="btn-small">Clear Completed</button>
+                <button onclick="hideUploadPanel()" class="btn-small">×</button>
+            </div>
+            <div id="uploadQueue" class="upload-queue"></div>
+        </div>
+
+        <!-- Drag and Drop Overlay -->
+        <div class="drop-overlay" id="dropOverlay" style="display: none;">
+            <div class="drop-zone">
+                <div class="drop-icon">📁</div>
+                <div class="drop-text">Drop files here to upload</div>
+                <div class="drop-subtext">Release to start uploading</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="context-menu" id="contextMenu">
+        <div class="context-item" onclick="downloadFile()">Download</div>
+        <div class="context-item" onclick="renameItem()">Rename</div>
+        <div class="context-item" onclick="deleteItem()">Delete</div>
+    </div>
+
+    <!-- Upload Progress Toast -->
+    <div class="upload-toast" id="uploadToast" style="display: none;">
+        <div class="toast-content">
+            <span class="toast-message" id="toastMessage"></span>
+            <div class="toast-progress" id="toastProgress">
+                <div class="toast-progress-bar" id="toastProgressBar"></div>
+            </div>
+        </div>
+        <button onclick="showUploadPanel()" class="toast-details">Details</button>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>

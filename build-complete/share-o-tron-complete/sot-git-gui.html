@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Share-O-Tron Git Helper</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 900px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 15px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            overflow: hidden;
+        }
+
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 30px;
+            text-align: center;
+        }
+
+        .header h1 {
+            font-size: 32px;
+            margin-bottom: 10px;
+        }
+
+        .header p {
+            font-size: 16px;
+            opacity: 0.9;
+        }
+
+        .main-content {
+            padding: 30px;
+        }
+
+        .setup-section {
+            background: #f8f9fa;
+            border-radius: 10px;
+            padding: 25px;
+            margin-bottom: 30px;
+            border-left: 5px solid #28a745;
+        }
+
+        .section {
+            background: white;
+            border: 2px solid #e9ecef;
+            border-radius: 10px;
+            padding: 25px;
+            margin-bottom: 20px;
+            transition: border-color 0.3s;
+        }
+
+        .section:hover {
+            border-color: #667eea;
+        }
+
+        .section h2 {
+            color: #495057;
+            margin-bottom: 15px;
+            font-size: 20px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .section p {
+            color: #6c757d;
+            margin-bottom: 20px;
+            line-height: 1.6;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: 600;
+            color: #495057;
+        }
+
+        .form-group input {
+            width: 100%;
+            padding: 12px 15px;
+            border: 2px solid #e9ecef;
+            border-radius: 8px;
+            font-size: 16px;
+            transition: border-color 0.3s;
+        }
+
+        .form-group input:focus {
+            outline: none;
+            border-color: #667eea;
+            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+        }
+
+        .form-row {
+            display: flex;
+            gap: 15px;
+            align-items: flex-end;
+        }
+
+        .form-row .form-group {
+            flex: 1;
+            margin-bottom: 0;
+        }
+
+        .btn {
+            padding: 12px 25px;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .btn-primary {
+            background: #667eea;
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background: #5a67d8;
+            transform: translateY(-2px);
+        }
+
+        .btn-success {
+            background: #28a745;
+            color: white;
+        }
+
+        .btn-success:hover {
+            background: #218838;
+            transform: translateY(-2px);
+        }
+
+        .btn-info {
+            background: #17a2b8;
+            color: white;
+        }
+
+        .btn-info:hover {
+            background: #138496;
+            transform: translateY(-2px);
+        }
+
+        .btn-warning {
+            background: #ffc107;
+            color: #212529;
+        }
+
+        .btn-warning:hover {
+            background: #e0a800;
+            transform: translateY(-2px);
+        }
+
+        .action-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin-top: 20px;
+        }
+
+        .status-display {
+            background: #e9ecef;
+            border-radius: 8px;
+            padding: 15px;
+            margin-top: 15px;
+            font-family: monospace;
+            font-size: 14px;
+            max-height: 300px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+            display: none;
+        }
+
+        .status-display.show {
+            display: block;
+        }
+
+        .status-display.success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+
+        .status-display.error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+
+        .repo-list {
+            background: #f8f9fa;
+            border-radius: 8px;
+            padding: 15px;
+            margin-top: 15px;
+            max-height: 200px;
+            overflow-y: auto;
+        }
+
+        .repo-item {
+            background: white;
+            padding: 10px 15px;
+            margin-bottom: 10px;
+            border-radius: 6px;
+            border: 1px solid #dee2e6;
+            cursor: pointer;
+            transition: all 0.2s;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .repo-item:hover {
+            background: #e9ecef;
+            border-color: #667eea;
+        }
+
+        .repo-item.selected {
+            background: #667eea;
+            color: white;
+            border-color: #5a67d8;
+        }
+
+        .help-text {
+            background: #e7f3ff;
+            border-left: 4px solid #0066cc;
+            padding: 15px;
+            margin-top: 15px;
+            border-radius: 0 8px 8px 0;
+        }
+
+        .help-text h4 {
+            color: #0066cc;
+            margin-bottom: 10px;
+        }
+
+        .help-text ul {
+            color: #333;
+            padding-left: 20px;
+        }
+
+        .spinner {
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            border: 3px solid rgba(255,255,255,.3);
+            border-radius: 50%;
+            border-top-color: #fff;
+            animation: spin 1s ease-in-out infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .emoji {
+            font-size: 24px;
+        }
+
+        .connection-status {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 15px;
+            border-radius: 20px;
+            font-size: 14px;
+            font-weight: 600;
+        }
+
+        .connection-status.connected {
+            background: #d4edda;
+            color: #155724;
+        }
+
+        .connection-status.disconnected {
+            background: #f8d7da;
+            color: #721c24;
+        }
+
+        .quick-actions {
+            background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%);
+            border-radius: 10px;
+            padding: 20px;
+            margin-top: 20px;
+        }
+
+        .quick-actions h3 {
+            color: #495057;
+            margin-bottom: 15px;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🚀 Share-O-Tron Git Helper</h1>
+            <p>Super simple Git operations - no command line needed!</p>
+            <div id="connectionStatus" class="connection-status disconnected" style="margin-top: 15px;">
+                ❌ Not Connected
+            </div>
+        </div>
+
+        <div class="main-content">
+            <!-- Setup Section -->
+            <div class="setup-section">
+                <h2><span class="emoji">🔧</span> First Time Setup</h2>
+                <p>Connect to your Share-O-Tron server to get started. You only need to do this once!</p>
+                
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Server Address</label>
+                        <input type="text" id="serverUrl" placeholder="http://192.168.1.100:3000" value="http://localhost:3000">
+                    </div>
+                    <div class="form-group">
+                        <label>Admin Password</label>
+                        <input type="password" id="adminPassword" placeholder="Your admin password">
+                    </div>
+                    <button class="btn btn-primary" onclick="connectToServer()">
+                        <span id="connectSpinner" class="spinner" style="display: none;"></span>
+                        Connect
+                    </button>
+                </div>
+                
+                <div id="setupStatus" class="status-display"></div>
+            </div>
+
+            <!-- Repository Management -->
+            <div class="section">
+                <h2><span class="emoji">📁</span> Choose Your Project</h2>
+                <p>Pick which project you want to work with. These are all the Git projects on your server.</p>
+                
+                <button class="btn btn-info" onclick="loadRepositories()">
+                    <span id="repoSpinner" class="spinner" style="display: none;"></span>
+                    Refresh Project List
+                </button>
+                
+                <div id="repositoryList" class="repo-list" style="display: none;"></div>
+                <div id="selectedRepo" style="margin-top: 15px; font-weight: 600; color: #495057;"></div>
+            </div>
+
+            <!-- Quick Actions -->
+            <div class="quick-actions">
+                <h3>🎯 Quick Actions for Your Project</h3>
+                <div class="action-grid">
+                    <button class="btn btn-success" onclick="performAction('status')" disabled id="actionBtn1">
+                        📊 Check Status
+                    </button>
+                    <button class="btn btn-primary" onclick="performAction('pull')" disabled id="actionBtn2">
+                        ⬇️ Get Latest
+                    </button>
+                    <button class="btn btn-warning" onclick="performAction('push')" disabled id="actionBtn3">
+                        ⬆️ Share Changes
+                    </button>
+                    <button class="btn btn-info" onclick="performAction('log')" disabled id="actionBtn4">
+                        📜 View History
+                    </button>
+                </div>
+            </div>
+
+            <!-- Custom Commands -->
+            <div class="section">
+                <h2><span class="emoji">⚡</span> Custom Git Command</h2>
+                <p>If you know specific Git commands, you can type them here. Otherwise, use the buttons above!</p>
+                
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Git Command (without "git")</label>
+                        <input type="text" id="customCommand" placeholder='status, commit -m "my message", branch --list'>
+                    </div>
+                    <button class="btn btn-primary" onclick="runCustomCommand()" disabled id="customBtn">
+                        <span id="customSpinner" class="spinner" style="display: none;"></span>
+                        Run Command
+                    </button>
+                </div>
+            </div>
+
+            <!-- Results Display -->
+            <div class="section">
+                <h2><span class="emoji">📋</span> Results</h2>
+                <p>The output from your Git operations will appear here.</p>
+                <div id="resultDisplay" class="status-display"></div>
+            </div>
+
+            <!-- Help Section -->
+            <div class="help-text">
+                <h4>🤔 What do these buttons do?</h4>
+                <ul>
+                    <li><strong>Check Status:</strong> See what files have changed in your project</li>
+                    <li><strong>Get Latest:</strong> Download the newest version from the server</li>
+                    <li><strong>Share Changes:</strong> Upload your changes to the server</li>
+                    <li><strong>View History:</strong> See a list of recent changes</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let isConnected = false;
+        let selectedRepository = '';
+
+        // Update connection status display
+        function updateConnectionStatus(connected) {
+            isConnected = connected;
+            const statusEl = document.getElementById('connectionStatus');
+            if (connected) {
+                statusEl.className = 'connection-status connected';
+                statusEl.innerHTML = '✅ Connected to Server';
+                enableRepositoryActions();
+            } else {
+                statusEl.className = 'connection-status disconnected';
+                statusEl.innerHTML = '❌ Not Connected';
+                disableRepositoryActions();
+            }
+        }
+
+        // Enable/disable action buttons
+        function enableRepositoryActions() {
+            const buttons = ['actionBtn1', 'actionBtn2', 'actionBtn3', 'actionBtn4', 'customBtn'];
+            buttons.forEach(id => {
+                const btn = document.getElementById(id);
+                if (selectedRepository) {
+                    btn.disabled = false;
+                } else {
+                    btn.disabled = true;
+                }
+            });
+        }
+
+        function disableRepositoryActions() {
+            const buttons = ['actionBtn1', 'actionBtn2', 'actionBtn3', 'actionBtn4', 'customBtn'];
+            buttons.forEach(id => {
+                document.getElementById(id).disabled = true;
+            });
+        }
+
+        // Connect to Share-O-Tron server
+        async function connectToServer() {
+            const serverUrl = document.getElementById('serverUrl').value.trim();
+            const password = document.getElementById('adminPassword').value.trim();
+            const statusEl = document.getElementById('setupStatus');
+            const spinner = document.getElementById('connectSpinner');
+
+            if (!serverUrl || !password) {
+                showStatus(statusEl, 'Please enter both server address and password', 'error');
+                return;
+            }
+
+            spinner.style.display = 'inline-block';
+            
+            try {
+                // Use the sot-git CLI via a simple HTTP call to a local helper
+                const result = await runCLICommand('setup', [serverUrl, password]);
+                
+                if (result.success) {
+                    showStatus(statusEl, '✅ Successfully connected to server!', 'success');
+                    updateConnectionStatus(true);
+                    loadRepositories();
+                } else {
+                    showStatus(statusEl, '❌ Connection failed: ' + result.error, 'error');
+                    updateConnectionStatus(false);
+                }
+            } catch (error) {
+                showStatus(statusEl, '❌ Error: ' + error.message, 'error');
+                updateConnectionStatus(false);
+            } finally {
+                spinner.style.display = 'none';
+            }
+        }
+
+        // Load repositories from server
+        async function loadRepositories() {
+            const spinner = document.getElementById('repoSpinner');
+            const listEl = document.getElementById('repositoryList');
+            
+            spinner.style.display = 'inline-block';
+            
+            try {
+                const result = await runCLICommand('repos');
+                
+                if (result.success) {
+                    const repos = result.output.trim().split('\n').filter(repo => repo.trim());
+                    displayRepositories(repos);
+                    listEl.style.display = 'block';
+                } else {
+                    showStatus(document.getElementById('resultDisplay'), 
+                        '❌ Failed to load repositories: ' + result.error, 'error');
+                }
+            } catch (error) {
+                showStatus(document.getElementById('resultDisplay'), 
+                    '❌ Error loading repositories: ' + error.message, 'error');
+            } finally {
+                spinner.style.display = 'none';
+            }
+        }
+
+        // Display repositories list
+        function displayRepositories(repos) {
+            const listEl = document.getElementById('repositoryList');
+            
+            if (repos.length === 0) {
+                listEl.innerHTML = '<p style="text-align: center; color: #6c757d;">No repositories found</p>';
+                return;
+            }
+
+            listEl.innerHTML = repos.map(repo => `
+                <div class="repo-item" onclick="selectRepository('${repo.trim()}')">
+                    <span>📁 ${repo.trim()}</span>
+                    <span style="font-size: 12px; opacity: 0.7;">Click to select</span>
+                </div>
+            `).join('');
+        }
+
+        // Select a repository
+        function selectRepository(repoName) {
+            selectedRepository = repoName;
+            
+            // Update visual selection
+            document.querySelectorAll('.repo-item').forEach(item => {
+                item.classList.remove('selected');
+            });
+            event.target.closest('.repo-item').classList.add('selected');
+            
+            // Update selected display
+            document.getElementById('selectedRepo').innerHTML = 
+                `<span style="color: #28a745;">✅ Selected:</span> ${repoName}`;
+            
+            enableRepositoryActions();
+        }
+
+        // Perform quick actions
+        async function performAction(action) {
+            if (!selectedRepository) {
+                alert('Please select a repository first!');
+                return;
+            }
+
+            const resultEl = document.getElementById('resultDisplay');
+            showStatus(resultEl, `Running ${action} on ${selectedRepository}...`, '');
+            
+            try {
+                let result;
+                switch (action) {
+                    case 'status':
+                        result = await runCLICommand('status', [selectedRepository]);
+                        break;
+                    case 'pull':
+                        result = await runCLICommand('pull', [selectedRepository]);
+                        break;
+                    case 'push':
+                        result = await runCLICommand('push', [selectedRepository]);
+                        break;
+                    case 'log':
+                        result = await runCLICommand('log', [selectedRepository, '10']);
+                        break;
+                }
+                
+                if (result.success) {
+                    showStatus(resultEl, `✅ ${action.toUpperCase()} completed successfully!\n\n${result.output}`, 'success');
+                } else {
+                    showStatus(resultEl, `❌ ${action.toUpperCase()} failed:\n\n${result.error}`, 'error');
+                }
+            } catch (error) {
+                showStatus(resultEl, `❌ Error running ${action}: ${error.message}`, 'error');
+            }
+        }
+
+        // Run custom command
+        async function runCustomCommand() {
+            const command = document.getElementById('customCommand').value.trim();
+            const resultEl = document.getElementById('resultDisplay');
+            const spinner = document.getElementById('customSpinner');
+            
+            if (!command) {
+                alert('Please enter a Git command!');
+                return;
+            }
+            
+            if (!selectedRepository) {
+                alert('Please select a repository first!');
+                return;
+            }
+
+            spinner.style.display = 'inline-block';
+            showStatus(resultEl, `Running: git ${command}`, '');
+            
+            try {
+                const result = await runCLICommand('git', [selectedRepository, command]);
+                
+                if (result.success) {
+                    showStatus(resultEl, `✅ Command completed successfully!\n\n${result.output}`, 'success');
+                } else {
+                    showStatus(resultEl, `❌ Command failed:\n\n${result.error}`, 'error');
+                }
+            } catch (error) {
+                showStatus(resultEl, `❌ Error: ${error.message}`, 'error');
+            } finally {
+                spinner.style.display = 'none';
+            }
+        }
+
+        // Helper function to run CLI commands
+        async function runCLICommand(command, args = []) {
+            try {
+                const response = await fetch('http://127.0.0.1:8080/api/cli', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        command: command,
+                        args: args
+                    })
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+
+                const result = await response.json();
+                return result;
+            } catch (error) {
+                return {
+                    success: false,
+                    error: `Connection error: ${error.message}. Make sure the GUI bridge is running.`,
+                    output: ''
+                };
+            }
+        }
+
+        // Show status in display element
+        function showStatus(element, message, type) {
+            element.textContent = message;
+            element.className = `status-display show ${type}`;
+        }
+
+        // Load saved connection on page load
+        window.addEventListener('load', () => {
+            // Try to load saved server URL
+            const savedUrl = localStorage.getItem('sot-git-server');
+            if (savedUrl) {
+                document.getElementById('serverUrl').value = savedUrl;
+            }
+        });
+    </script>
+</body>
+</html>

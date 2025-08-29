@@ -1,0 +1,32 @@
+Share-O-Tron CLI Tool v1.0.0 - File Manifest
+Generated on Fri Aug 22 12:05:22 PM EDT 2025
+
+CLI CLIENT FILES:
+- sot-git              CLI tool executable
+- sot-git-gui          GUI launcher script
+- sot-git-gui.html     Web-based GUI interface
+- sot-git-bridge.py    GUI-CLI bridge server
+- install-cli.sh       CLI and GUI installation script
+- README.md            CLI tool overview and quick start
+- CLI_USAGE.md         Detailed CLI usage guide
+- MANIFEST.txt         This file list
+
+DESCRIPTION:
+This is the CLIENT-ONLY version of Share-O-Tron. It contains just the CLI tool
+for connecting to existing Share-O-Tron servers to perform remote Git operations.
+
+INSTALLATION:
+Run './install-cli.sh' for automated installation.
+
+DEPENDENCIES:
+- curl (required)
+- python3 (recommended for JSON parsing)
+
+USAGE:
+1. sot-git setup http://server:3000 admin_password
+2. sot-git repos  
+3. sot-git git repo-name "status"
+
+SERVER REQUIREMENT:
+This client requires an existing Share-O-Tron server to connect to.
+Download the full server package separately if you need to set up a server.

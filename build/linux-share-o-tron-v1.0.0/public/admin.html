@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Share-O-Tron Admin Panel</title>
+    <link rel="stylesheet" href="style.css">
+    <style>
+        .admin-container {
+            max-width: 800px;
+            margin: 50px auto;
+        }
+        .login-form {
+            max-width: 400px;
+            margin: 100px auto;
+            padding: 30px;
+            background: white;
+            border-radius: 10px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+        }
+        .login-form h2 {
+            margin-bottom: 20px;
+            color: #667eea;
+        }
+        .form-group {
+            margin-bottom: 20px;
+        }
+        .form-group label {
+            display: block;
+            margin-bottom: 5px;
+            color: #333;
+            font-weight: 500;
+        }
+        .form-group input {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            font-size: 14px;
+        }
+        .btn-primary {
+            width: 100%;
+            padding: 12px;
+            background: #667eea;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+            transition: background 0.2s;
+        }
+        .btn-primary:hover {
+            background: #5a67d8;
+        }
+        .folder-list {
+            background: white;
+            border-radius: 10px;
+            padding: 20px;
+            margin-top: 20px;
+        }
+        .folder-item {
+            display: flex;
+            align-items: center;
+            padding: 15px;
+            border: 1px solid #e0e0e0;
+            border-radius: 5px;
+            margin-bottom: 10px;
+        }
+        .folder-info {
+            flex: 1;
+        }
+        .folder-name {
+            font-weight: 600;
+            color: #333;
+        }
+        .folder-path {
+            font-size: 12px;
+            color: #666;
+            margin-top: 5px;
+        }
+        .folder-actions {
+            display: flex;
+            gap: 10px;
+        }
+        .btn-small {
+            padding: 5px 10px;
+            font-size: 12px;
+            border: none;
+            border-radius: 3px;
+            cursor: pointer;
+            transition: opacity 0.2s;
+        }
+        .btn-password {
+            background: #48bb78;
+            color: white;
+        }
+        .btn-remove {
+            background: #f56565;
+            color: white;
+        }
+        .btn-small:hover {
+            opacity: 0.8;
+        }
+        .auth-badge {
+            display: inline-block;
+            padding: 2px 8px;
+            background: #ffd93d;
+            color: #333;
+            border-radius: 3px;
+            font-size: 11px;
+            margin-left: 10px;
+        }
+        .add-folder-form {
+            background: #f7f7f7;
+            padding: 20px;
+            border-radius: 5px;
+            margin-bottom: 20px;
+        }
+        .form-row {
+            display: flex;
+            gap: 10px;
+            align-items: flex-end;
+        }
+        .form-row .form-group {
+            flex: 1;
+            margin-bottom: 0;
+        }
+        .logout-btn {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            padding: 8px 16px;
+            background: #f56565;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+        .settings-section {
+            background: white;
+            border-radius: 10px;
+            padding: 20px;
+            margin-top: 20px;
+        }
+        .settings-section h3 {
+            color: #667eea;
+            margin-bottom: 15px;
+        }
+    </style>
+</head>
+<body>
+    <div id="loginContainer" class="login-form">
+        <h2>Admin Login</h2>
+        <p id="setupMessage" style="display: none; color: #48bb78; margin-bottom: 15px;">
+            Welcome! Set your admin password to get started.
+        </p>
+        <div class="form-group">
+            <label for="password">Password</label>
+            <input type="password" id="password" placeholder="Enter admin password">
+        </div>
+        <button class="btn-primary" onclick="login()">Login</button>
+    </div>
+
+    <div id="adminPanel" class="admin-container" style="display: none;">
+        <button class="logout-btn" onclick="logout()">Logout</button>
+        
+        <header style="background: transparent; padding: 0;">
+            <h1 style="color: white;">Share-O-Tron Admin Panel</h1>
+        </header>
+
+        <div class="add-folder-form">
+            <h3>Add Shared Folder</h3>
+            <div class="form-row">
+                <div class="form-group">
+                    <label>Folder Name</label>
+                    <input type="text" id="newFolderName" placeholder="e.g., Documents">
+                </div>
+                <div class="form-group">
+                    <label>Folder Path</label>
+                    <input type="text" id="newFolderPath" placeholder="/path/to/folder">
+                </div>
+                <button class="btn-primary" style="width: auto; padding: 10px 20px;" onclick="addFolder()">Add Folder</button>
+            </div>
+        </div>
+
+        <div class="folder-list">
+            <h3>Shared Folders</h3>
+            <div id="foldersList"></div>
+        </div>
+
+        <div class="settings-section">
+            <h3>Admin Settings</h3>
+            <div class="form-row">
+                <div class="form-group">
+                    <label>New Admin Password</label>
+                    <input type="password" id="newAdminPassword" placeholder="Enter new password">
+                </div>
+                <button class="btn-primary" style="width: auto; padding: 10px 20px;" onclick="changeAdminPassword()">Change Password</button>
+            </div>
+        </div>
+
+        <div class="settings-section">
+            <h3>Git Configuration</h3>
+            <p style="color: #666; margin-bottom: 15px; font-size: 14px;">
+                Configure global Git settings for the server. These will be used as defaults for Git operations.
+            </p>
+            <div class="form-row">
+                <div class="form-group">
+                    <label>Git User Name</label>
+                    <input type="text" id="gitUserName" placeholder="Your Name">
+                </div>
+                <div class="form-group">
+                    <label>Git User Email</label>
+                    <input type="email" id="gitUserEmail" placeholder="your.email@example.com">
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label>Default SSH Key Path</label>
+                    <input type="text" id="defaultSshKey" placeholder="/home/user/.ssh/id_rsa">
+                </div>
+                <button class="btn-primary" style="width: auto; padding: 10px 20px;" onclick="saveGitConfig()">Save Git Config</button>
+            </div>
+            
+            <div style="margin-top: 20px; padding: 15px; background: #f9f9f9; border-radius: 5px;">
+                <h4 style="margin-bottom: 10px; color: #667eea;">Git Authentication Options:</h4>
+                <ul style="margin: 0; padding-left: 20px; color: #666; font-size: 13px;">
+                    <li><strong>HTTPS:</strong> Use username/password or personal access tokens</li>
+                    <li><strong>SSH:</strong> Set up SSH keys for passwordless authentication</li>
+                    <li><strong>Personal Access Tokens:</strong> Recommended for GitHub, GitLab, etc.</li>
+                </ul>
+                <p style="margin-top: 10px; font-size: 12px; color: #888;">
+                    Note: Authentication credentials are session-based and not permanently stored for security.
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <script src="admin.js"></script>
+</body>
+</html>

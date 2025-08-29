@@ -1,0 +1,13 @@
+{
+  "adminPassword": "$2b$10$MJN26RLa/pLHVNoP0w.5TuJmtZxnS0coZgBfkuAMoUDm8mZFvIX7S",
+  "folders": [
+    {
+      "name": "Desktop",
+      "path": "/home/default/Share-O-Tron",
+      "password": null,
+      "requireAuth": false
+    }
+  ],
+  "jwtSecret": "fb8cf6a2768a97742950c203ea349c95c72692618d8ea9551b6e4dca47e9b2a8",
+  "sessionTimeout": 3600000
+}

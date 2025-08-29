@@ -1,0 +1,411 @@
+#!/bin/bash
+
+# Share-O-Tron Git CLI Bridge
+# Allows remote Git operations through Share-O-Tron server
+
+VERSION="1.0.0"
+SCRIPT_NAME="sot-git"
+
+# Default configuration
+SOT_SERVER=""
+SOT_TOKEN=""
+SOT_CONFIG_DIR="$HOME/.shareotron"
+SOT_CONFIG_FILE="$SOT_CONFIG_DIR/config"
+
+# Colors for output
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+PURPLE='\033[0;35m'
+CYAN='\033[0;36m'
+NC='\033[0m' # No Color
+
+# Load configuration
+load_config() {
+    if [ -f "$SOT_CONFIG_FILE" ]; then
+        source "$SOT_CONFIG_FILE"
+    fi
+}
+
+# Save configuration
+save_config() {
+    mkdir -p "$SOT_CONFIG_DIR"
+    cat > "$SOT_CONFIG_FILE" << EOF
+SOT_SERVER="$SOT_SERVER"
+SOT_TOKEN="$SOT_TOKEN"
+EOF
+    chmod 600 "$SOT_CONFIG_FILE"
+}
+
+# Print usage
+usage() {
+    cat << EOF
+${BLUE}Share-O-Tron Git CLI Bridge v$VERSION${NC}
+
+${YELLOW}USAGE:${NC}
+    $SCRIPT_NAME <command> [options]
+
+${YELLOW}SETUP COMMANDS:${NC}
+    setup <server_url> <admin_password>  Configure CLI connection
+    login <server_url> <admin_password>  Authenticate with server
+    config                               Show current configuration
+    repos                                List available repositories
+
+${YELLOW}GIT COMMANDS:${NC}
+    git <repo_name> <git_command>        Execute git command on remote repo
+    clone <repo_name> <url>              Clone repository to server
+    status <repo_name>                   Show repository status
+    pull <repo_name>                     Pull changes from remote
+    push <repo_name>                     Push changes to remote
+    log <repo_name> [count]              Show commit log
+    branch <repo_name> [action] [name]   Branch operations
+
+${YELLOW}FILE COMMANDS:${NC}
+    ls <repo_name> [path]                List files in repository
+    cat <repo_name> <file>               Show file content
+    edit <repo_name> <file>              Edit file (opens \$EDITOR)
+
+${YELLOW}EXAMPLES:${NC}
+    $SCRIPT_NAME setup http://192.168.1.100:3000 mypassword
+    $SCRIPT_NAME repos
+    $SCRIPT_NAME git my-repo "status"
+    $SCRIPT_NAME pull my-repo
+    $SCRIPT_NAME git my-repo "commit -m 'Update from CLI'"
+    $SCRIPT_NAME push my-repo
+
+${YELLOW}ENVIRONMENT VARIABLES:${NC}
+    SOT_SERVER    - Share-O-Tron server URL
+    SOT_TOKEN     - Authentication token
+    EDITOR        - Editor for file editing (default: nano)
+
+EOF
+}
+
+# Make HTTP request
+http_request() {
+    local method="$1"
+    local endpoint="$2"
+    local data="$3"
+    local content_type="${4:-application/json}"
+    
+    if [ -z "$SOT_SERVER" ] || [ -z "$SOT_TOKEN" ]; then
+        echo -e "${RED}Error: Not configured. Run '$SCRIPT_NAME setup <server_url> <password>' first${NC}" >&2
+        return 1
+    fi
+    
+    local curl_args=("-s" "-X" "$method" "$SOT_SERVER$endpoint")
+    
+    if [ -n "$SOT_TOKEN" ] && [ "$endpoint" != "/api/cli/auth" ]; then
+        curl_args+=("-H" "Authorization: Bearer $SOT_TOKEN")
+    fi
+    
+    if [ -n "$data" ]; then
+        curl_args+=("-H" "Content-Type: $content_type" "-d" "$data")
+    fi
+    
+    curl "${curl_args[@]}" 2>/dev/null
+}
+
+# Setup configuration
+cmd_setup() {
+    local server_url="$1"
+    local password="$2"
+    
+    if [ -z "$server_url" ] || [ -z "$password" ]; then
+        echo -e "${RED}Error: Server URL and admin password required${NC}" >&2
+        echo "Usage: $SCRIPT_NAME setup <server_url> <admin_password>"
+        return 1
+    fi
+    
+    # Remove trailing slash
+    server_url=$(echo "$server_url" | sed 's/\/$//')
+    
+    echo -e "${YELLOW}Connecting to $server_url...${NC}"
+    
+    # Authenticate
+    local auth_response=$(curl -s -X POST "$server_url/api/cli/auth" \
+        -H "Content-Type: application/json" \
+        -d "{\"username\": \"cli\", \"password\": \"$password\"}" 2>/dev/null)
+    
+    if [ $? -ne 0 ]; then
+        echo -e "${RED}Error: Cannot connect to server${NC}" >&2
+        return 1
+    fi
+    
+    local token=$(echo "$auth_response" | grep -o '"token":"[^"]*"' | cut -d'"' -f4)
+    
+    if [ -z "$token" ]; then
+        echo -e "${RED}Error: Authentication failed${NC}" >&2
+        echo "Response: $auth_response"
+        return 1
+    fi
+    
+    SOT_SERVER="$server_url"
+    SOT_TOKEN="$token"
+    save_config
+    
+    echo -e "${GREEN}✓ Successfully configured and authenticated${NC}"
+    echo -e "${BLUE}Server: $SOT_SERVER${NC}"
+    echo -e "${BLUE}Config: $SOT_CONFIG_FILE${NC}"
+}
+
+# Show configuration
+cmd_config() {
+    load_config
+    echo -e "${BLUE}Share-O-Tron CLI Configuration:${NC}"
+    echo -e "Server: ${SOT_SERVER:-${RED}Not set${NC}}"
+    echo -e "Token:  ${SOT_TOKEN:+${GREEN}Configured${NC}}${SOT_TOKEN:-${RED}Not set${NC}}"
+    echo -e "Config: $SOT_CONFIG_FILE"
+}
+
+# List repositories
+cmd_repos() {
+    local response=$(http_request "GET" "/api/cli/repos")
+    
+    if [ $? -ne 0 ]; then
+        echo -e "${RED}Error: Failed to fetch repositories${NC}" >&2
+        return 1
+    fi
+    
+    echo -e "${BLUE}Available Repositories:${NC}"
+    echo "$response" | python3 -c "
+import sys, json
+try:
+    data = json.load(sys.stdin)
+    if 'repos' in data:
+        for repo in data['repos']:
+            print(f\"  {repo['name']:<20} ({repo['folder']}) - {repo['path']}\")
+    else:
+        print('No repositories found')
+except:
+    print('Error parsing response')
+    print(sys.stdin.read())
+" 2>/dev/null || echo "Error: Python3 required for JSON parsing"
+}
+
+# Execute git command
+cmd_git() {
+    local repo_name="$1"
+    shift
+    local git_command="$*"
+    
+    if [ -z "$repo_name" ] || [ -z "$git_command" ]; then
+        echo -e "${RED}Error: Repository name and git command required${NC}" >&2
+        echo "Usage: $SCRIPT_NAME git <repo_name> <git_command>"
+        return 1
+    fi
+    
+    # Get repository path
+    local repos_response=$(http_request "GET" "/api/cli/repos")
+    local repo_path=$(echo "$repos_response" | python3 -c "
+import sys, json
+try:
+    data = json.load(sys.stdin)
+    for repo in data.get('repos', []):
+        if repo['name'] == '$repo_name':
+            print(repo['path'])
+            break
+except:
+    pass
+" 2>/dev/null)
+    
+    if [ -z "$repo_path" ]; then
+        echo -e "${RED}Error: Repository '$repo_name' not found${NC}" >&2
+        return 1
+    fi
+    
+    # Add git prefix if not present
+    if [[ ! "$git_command" =~ ^git ]]; then
+        git_command="git $git_command"
+    fi
+    
+    echo -e "${CYAN}Executing: $git_command${NC}"
+    echo -e "${PURPLE}Repository: $repo_name ($repo_path)${NC}"
+    echo
+    
+    local request_data="{
+        \"repoPath\": \"$repo_path\",
+        \"command\": \"$git_command\"
+    }"
+    
+    local response=$(http_request "POST" "/api/cli/git" "$request_data")
+    
+    # Parse and display response
+    echo "$response" | python3 -c "
+import sys, json
+try:
+    data = json.load(sys.stdin)
+    if data.get('success'):
+        if data.get('stdout'):
+            print(data['stdout'], end='')
+        if data.get('stderr'):
+            print(data['stderr'], end='', file=sys.stderr)
+    else:
+        print(f\"Error: {data.get('error', 'Unknown error')}\", file=sys.stderr)
+        if data.get('details'):
+            print(f\"Details: {data['details']}\", file=sys.stderr)
+except Exception as e:
+    print(f'Error parsing response: {e}', file=sys.stderr)
+    print(sys.stdin.read())
+" 2>/dev/null || echo "Error: Python3 required for JSON parsing"
+}
+
+# Quick git operations
+cmd_status() {
+    cmd_git "$1" "status"
+}
+
+cmd_pull() {
+    cmd_git "$1" "pull"
+}
+
+cmd_push() {
+    local repo_name="$1"
+    local branch="${2:-HEAD}"
+    cmd_git "$repo_name" "push origin $branch"
+}
+
+cmd_log() {
+    local repo_name="$1"
+    local count="${2:-10}"
+    cmd_git "$repo_name" "log --oneline -$count"
+}
+
+cmd_branch() {
+    local repo_name="$1"
+    local action="$2"
+    local branch_name="$3"
+    
+    case "$action" in
+        "list"|""|"-a")
+            cmd_git "$repo_name" "branch -a"
+            ;;
+        "create"|"-b")
+            if [ -z "$branch_name" ]; then
+                echo -e "${RED}Error: Branch name required${NC}" >&2
+                return 1
+            fi
+            cmd_git "$repo_name" "checkout -b $branch_name"
+            ;;
+        "switch"|"checkout")
+            if [ -z "$branch_name" ]; then
+                echo -e "${RED}Error: Branch name required${NC}" >&2
+                return 1
+            fi
+            cmd_git "$repo_name" "checkout $branch_name"
+            ;;
+        *)
+            echo -e "${RED}Error: Invalid branch action. Use: list, create, switch${NC}" >&2
+            return 1
+            ;;
+    esac
+}
+
+# File operations
+cmd_ls() {
+    local repo_name="$1"
+    local file_path="${2:-.}"
+    
+    if [ -z "$repo_name" ]; then
+        echo -e "${RED}Error: Repository name required${NC}" >&2
+        return 1
+    fi
+    
+    # For now, use git ls-files
+    cmd_git "$repo_name" "ls-files $file_path"
+}
+
+cmd_cat() {
+    local repo_name="$1"
+    local file_name="$2"
+    
+    if [ -z "$repo_name" ] || [ -z "$file_name" ]; then
+        echo -e "${RED}Error: Repository name and file name required${NC}" >&2
+        return 1
+    fi
+    
+    cmd_git "$repo_name" "show HEAD:$file_name"
+}
+
+# Clone repository
+cmd_clone() {
+    local repo_name="$1"
+    local repo_url="$2"
+    
+    if [ -z "$repo_name" ] || [ -z "$repo_url" ]; then
+        echo -e "${RED}Error: Repository name and URL required${NC}" >&2
+        echo "Usage: $SCRIPT_NAME clone <repo_name> <git_url>"
+        return 1
+    fi
+    
+    # This would require admin API access - placeholder for now
+    echo -e "${YELLOW}Clone functionality requires admin access to create repositories${NC}"
+    echo -e "${BLUE}Use the web interface to clone: $SOT_SERVER/admin.html${NC}"
+}
+
+# Main command dispatcher
+main() {
+    load_config
+    
+    if [ $# -eq 0 ]; then
+        usage
+        exit 0
+    fi
+    
+    local command="$1"
+    shift
+    
+    case "$command" in
+        "setup"|"login")
+            cmd_setup "$@"
+            ;;
+        "config")
+            cmd_config
+            ;;
+        "repos")
+            cmd_repos
+            ;;
+        "git")
+            cmd_git "$@"
+            ;;
+        "status")
+            cmd_status "$@"
+            ;;
+        "pull")
+            cmd_pull "$@"
+            ;;
+        "push")
+            cmd_push "$@"
+            ;;
+        "log")
+            cmd_log "$@"
+            ;;
+        "branch")
+            cmd_branch "$@"
+            ;;
+        "ls")
+            cmd_ls "$@"
+            ;;
+        "cat")
+            cmd_cat "$@"
+            ;;
+        "clone")
+            cmd_clone "$@"
+            ;;
+        "help"|"-h"|"--help")
+            usage
+            ;;
+        "version"|"-v"|"--version")
+            echo "Share-O-Tron Git CLI Bridge v$VERSION"
+            ;;
+        *)
+            echo -e "${RED}Error: Unknown command '$command'${NC}" >&2
+            echo "Run '$SCRIPT_NAME help' for usage information"
+            exit 1
+            ;;
+    esac
+}
+
+# Run main function
+main "$@"

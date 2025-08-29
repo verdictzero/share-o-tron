@@ -1,0 +1,22 @@
+[Unit]
+Description=Share-O-Tron File Manager Service
+After=network.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=%USER%
+WorkingDirectory=%WORKDIR%
+ExecStart=/usr/bin/node %WORKDIR%/server.js
+Restart=always
+RestartSec=10
+StandardOutput=append:%WORKDIR%/share-o-tron.log
+StandardError=append:%WORKDIR%/share-o-tron.error.log
+Environment="NODE_ENV=production"
+
+# Security settings
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
