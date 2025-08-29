@@ -5,6 +5,9 @@ let folderTokens = {}; // Store auth tokens for protected folders
 let currentGitRepo = null;
 let uploadQueue = [];
 let dragCounter = 0;
+let activeTransfers = 0;
+let downloadQueue = [];
+let currentUsername = null;
 
 // Auto-refresh variables
 let autoRefreshEnabled = false;
@@ -16,8 +19,18 @@ let isRefreshing = false;
 let pauseAutoRefresh = false; // For pausing during operations
 
 async function init() {
+    // Check for saved username
+    currentUsername = localStorage.getItem('shareOTronUsername');
+    
+    if (!currentUsername) {
+        showUsernameModal();
+        return;
+    }
+    
+    showUserInfo();
     await loadSharedFolders();
     await browse();
+    await checkAutoSyncStatus();
 }
 
 async function loadSharedFolders() {
@@ -145,16 +158,22 @@ function renderFileList(items, canGoUp) {
         const icon = item.isDirectory ? '📁' : getFileIcon(item.name);
         const size = item.isDirectory ? '' : formatSize(item.size);
         const date = new Date(item.modified).toLocaleDateString();
+        const owner = item.uploadedBy ? `👤 ${item.uploadedBy}` : '';
+        const isOwnFile = item.uploadedBy === currentUsername;
         
         html += `
-            <div class="file-item" 
+            <div class="file-item ${isOwnFile ? 'own-file' : ''}" 
                  data-path="${item.path}" 
                  data-name="${item.name}"
                  data-is-directory="${item.isDirectory}"
+                 data-owner="${item.uploadedBy || ''}"
                  onclick="handleItemClick(event, this)"
                  oncontextmenu="showContextMenu(event, this)">
                 <div class="file-icon">${icon}</div>
-                <div class="file-name">${item.name}</div>
+                <div class="file-name">
+                    ${item.name}
+                    ${owner ? `<span class="file-owner">${owner}</span>` : ''}
+                </div>
                 <div class="file-size">${size}</div>
                 <div class="file-date">${date}</div>
             </div>
@@ -310,8 +329,13 @@ async function processUploadQueue() {
 
 async function uploadSingleFile(uploadItem) {
     uploadItem.status = 'uploading';
+    activeTransfers++;
+    updateBeforeUnloadHandler();
     renderUploadQueue();
     updateUploadToast();
+    
+    // Calculate file checksum before upload
+    uploadItem.checksum = await calculateFileChecksum(uploadItem.file);
     
     // Create folder structure for folder uploads
     let targetPath = currentPath;
@@ -328,6 +352,8 @@ async function uploadSingleFile(uploadItem) {
     const formData = new FormData();
     formData.append('path', targetPath);
     formData.append('files', uploadItem.file);
+    formData.append('checksum', uploadItem.checksum);
+    formData.append('username', currentUsername);
     
     const headers = {};
     const folder = sharedFolders.find(f => currentPath.startsWith(f.path));
@@ -348,11 +374,24 @@ async function uploadSingleFile(uploadItem) {
             });
             
             xhr.addEventListener('load', async () => {
+                activeTransfers--;
+                updateBeforeUnloadHandler();
+                
                 if (xhr.status === 200) {
-                    uploadItem.status = 'success';
-                    uploadItem.progress = 100;
-                    const icon = uploadItem.isFolder ? '📁' : '📄';
-                    showNotification(`✅ ${icon} ${uploadItem.displayName} uploaded successfully`, 'success');
+                    const response = JSON.parse(xhr.responseText);
+                    
+                    // Verify checksum
+                    if (response.checksum && response.checksum !== uploadItem.checksum) {
+                        uploadItem.status = 'error';
+                        uploadItem.error = 'Checksum mismatch - file may be corrupted';
+                        showNotification(`⚠️ Checksum verification failed for ${uploadItem.displayName}`, 'error');
+                    } else {
+                        uploadItem.status = 'success';
+                        uploadItem.progress = 100;
+                        uploadItem.serverChecksum = response.checksum;
+                        const icon = uploadItem.isFolder ? '📁' : '📄';
+                        showNotification(`✅ ${icon} ${uploadItem.displayName} uploaded successfully (verified)`, 'success');
+                    }
                 } else {
                     uploadItem.status = 'error';
                     uploadItem.error = 'Upload failed';
@@ -369,6 +408,8 @@ async function uploadSingleFile(uploadItem) {
             });
             
             xhr.addEventListener('error', () => {
+                activeTransfers--;
+                updateBeforeUnloadHandler();
                 uploadItem.status = 'error';
                 uploadItem.error = 'Network error';
                 showNotification(`❌ Network error uploading ${uploadItem.displayName}`, 'error');
@@ -427,28 +468,105 @@ async function downloadFile() {
     if (!selectedItem || selectedItem.dataset.isDirectory === 'true') return;
     
     const path = selectedItem.dataset.path;
+    const fileName = selectedItem.dataset.name;
     const folder = sharedFolders.find(f => path.startsWith(f.path));
     let url = `/api/download?path=${encodeURIComponent(path)}`;
     
-    if (folder && folderTokens[folder.path]) {
-        // For downloads with auth, we need to use a different approach
-        const response = await fetch(url, {
-            headers: { 'Authorization': `Bearer ${folderTokens[folder.path]}` }
+    // Create download item for tracking
+    const downloadItem = {
+        id: Date.now() + Math.random(),
+        name: fileName,
+        path: path,
+        status: 'downloading',
+        progress: 0,
+        startTime: Date.now()
+    };
+    
+    downloadQueue.push(downloadItem);
+    activeTransfers++;
+    updateBeforeUnloadHandler();
+    showDownloadProgress(downloadItem);
+    
+    try {
+        const xhr = new XMLHttpRequest();
+        xhr.responseType = 'blob';
+        
+        xhr.addEventListener('progress', (e) => {
+            if (e.lengthComputable) {
+                downloadItem.progress = Math.round((e.loaded / e.total) * 100);
+                downloadItem.loaded = e.loaded;
+                downloadItem.total = e.total;
+                updateDownloadProgress(downloadItem);
+            }
         });
         
-        if (response.ok) {
-            const blob = await response.blob();
-            const downloadUrl = window.URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = downloadUrl;
-            a.download = selectedItem.dataset.name;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            window.URL.revokeObjectURL(downloadUrl);
+        xhr.addEventListener('load', async () => {
+            activeTransfers--;
+            updateBeforeUnloadHandler();
+            
+            if (xhr.status === 200) {
+                const blob = xhr.response;
+                
+                // Get checksum from response headers
+                const serverChecksum = xhr.getResponseHeader('X-File-Checksum');
+                
+                // Calculate checksum of downloaded file
+                const downloadedChecksum = await calculateBlobChecksum(blob);
+                
+                if (serverChecksum && serverChecksum !== downloadedChecksum) {
+                    downloadItem.status = 'error';
+                    downloadItem.error = 'Checksum verification failed';
+                    showNotification(`⚠️ Download corrupted: ${fileName}`, 'error');
+                    updateDownloadProgress(downloadItem);
+                    return;
+                }
+                
+                // Create download link
+                const downloadUrl = window.URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = downloadUrl;
+                a.download = fileName;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                window.URL.revokeObjectURL(downloadUrl);
+                
+                downloadItem.status = 'success';
+                downloadItem.progress = 100;
+                showNotification(`✅ Downloaded ${fileName} (verified)`, 'success');
+            } else {
+                downloadItem.status = 'error';
+                downloadItem.error = 'Download failed';
+                showNotification(`❌ Failed to download ${fileName}`, 'error');
+            }
+            updateDownloadProgress(downloadItem);
+            setTimeout(() => hideDownloadProgress(downloadItem), 3000);
+        });
+        
+        xhr.addEventListener('error', () => {
+            activeTransfers--;
+            updateBeforeUnloadHandler();
+            downloadItem.status = 'error';
+            downloadItem.error = 'Network error';
+            showNotification(`❌ Network error downloading ${fileName}`, 'error');
+            updateDownloadProgress(downloadItem);
+            setTimeout(() => hideDownloadProgress(downloadItem), 3000);
+        });
+        
+        xhr.open('GET', url);
+        
+        if (folder && folderTokens[folder.path]) {
+            xhr.setRequestHeader('Authorization', `Bearer ${folderTokens[folder.path]}`);
         }
-    } else {
-        window.location.href = url;
+        
+        xhr.send();
+    } catch (error) {
+        activeTransfers--;
+        updateBeforeUnloadHandler();
+        downloadItem.status = 'error';
+        downloadItem.error = error.message;
+        updateDownloadProgress(downloadItem);
+        setTimeout(() => hideDownloadProgress(downloadItem), 3000);
     }
 }
 
@@ -1493,11 +1611,14 @@ function renderUploadQueue() {
             </div>
             ${item.status === 'uploading' || item.status === 'success' ? 
                 `<div class="upload-progress">
-                    <div class="upload-progress-bar" style="width: ${item.progress}%"></div>
+                    <div class="upload-progress-bar" style="width: ${item.progress}%; background: ${item.status === 'success' ? '#48bb78' : '#667eea'};"></div>
                 </div>` : 
                 (item.status === 'error' ? `<div style="color: #f56565; font-size: 11px;">${item.error}</div>` : '')
             }
-            <div class="upload-size">${formatFileSize(item.size)} ${item.progress > 0 ? '• ' + item.progress + '%' : ''}</div>
+            <div class="upload-size">
+                ${formatFileSize(item.size)} ${item.progress > 0 ? '• ' + item.progress + '%' : ''}
+                ${item.status === 'success' && item.serverChecksum ? ' • ✓ Verified' : ''}
+            </div>
         </div>
     `).join('');
 }
@@ -1523,6 +1644,22 @@ function formatFileSize(bytes) {
 function showUploadToast() {
     const toast = document.getElementById('uploadToast');
     toast.style.display = 'flex';
+    
+    // Add visual indicator for active upload
+    if (!toast.querySelector('.upload-indicator')) {
+        const indicator = document.createElement('div');
+        indicator.className = 'upload-indicator';
+        indicator.style.cssText = `
+            width: 12px;
+            height: 12px;
+            background: #667eea;
+            border-radius: 50%;
+            margin-right: 8px;
+            animation: pulse 1.5s infinite;
+        `;
+        toast.insertBefore(indicator, toast.firstChild);
+    }
+    
     updateUploadToast();
 }
 
@@ -1627,6 +1764,17 @@ style.textContent = `
             transform: translate(-50%, -20px);
         }
     }
+    
+    @keyframes pulse {
+        0%, 100% {
+            opacity: 1;
+            transform: scale(1);
+        }
+        50% {
+            opacity: 0.6;
+            transform: scale(1.1);
+        }
+    }
 `;
 document.head.appendChild(style);
 
@@ -1660,9 +1808,1062 @@ browse = async function(path = currentPath) {
     }
 };
 
+// Checksum calculation functions
+async function calculateFileChecksum(file) {
+    const buffer = await file.arrayBuffer();
+    return await calculateChecksum(buffer);
+}
+
+async function calculateBlobChecksum(blob) {
+    const buffer = await blob.arrayBuffer();
+    return await calculateChecksum(buffer);
+}
+
+async function calculateChecksum(buffer) {
+    // Fallback for browsers without crypto.subtle (Firefox on HTTP)
+    if (!crypto.subtle) {
+        console.log('⚠️ Using fallback checksum - crypto.subtle not available');
+        let hash = 0;
+        const view = new Uint8Array(buffer);
+        for (let i = 0; i < view.length; i++) {
+            hash = ((hash << 5) - hash + view[i]) & 0xffffffff;
+        }
+        return Math.abs(hash).toString(16);
+    }
+    
+    const hashBuffer = await crypto.subtle.digest('SHA-256', buffer);
+    const hashArray = Array.from(new Uint8Array(hashBuffer));
+    const hashHex = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+    return hashHex;
+}
+
+// Download progress UI
+function showDownloadProgress(downloadItem) {
+    let progressDiv = document.getElementById('downloadProgress');
+    if (!progressDiv) {
+        progressDiv = document.createElement('div');
+        progressDiv.id = 'downloadProgress';
+        progressDiv.className = 'download-progress-container';
+        progressDiv.style.cssText = `
+            position: fixed;
+            bottom: 80px;
+            right: 20px;
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+            padding: 16px;
+            min-width: 300px;
+            z-index: 1000;
+        `;
+        document.body.appendChild(progressDiv);
+    }
+    
+    const itemDiv = document.createElement('div');
+    itemDiv.id = `download-${downloadItem.id}`;
+    itemDiv.className = 'download-progress-item';
+    itemDiv.innerHTML = `
+        <div style="display: flex; align-items: center; margin-bottom: 8px;">
+            <span style="flex: 1;">📥 ${downloadItem.name}</span>
+            <span class="download-status" style="font-size: 12px; color: #666;">0%</span>
+        </div>
+        <div style="background: #e2e8f0; border-radius: 4px; height: 6px; overflow: hidden;">
+            <div class="download-bar" style="background: #667eea; height: 100%; width: 0%; transition: width 0.3s;"></div>
+        </div>
+        <div class="download-info" style="font-size: 11px; color: #666; margin-top: 4px;"></div>
+    `;
+    progressDiv.appendChild(itemDiv);
+}
+
+function updateDownloadProgress(downloadItem) {
+    const itemDiv = document.getElementById(`download-${downloadItem.id}`);
+    if (!itemDiv) return;
+    
+    const statusSpan = itemDiv.querySelector('.download-status');
+    const progressBar = itemDiv.querySelector('.download-bar');
+    const infoDiv = itemDiv.querySelector('.download-info');
+    
+    if (downloadItem.status === 'downloading') {
+        statusSpan.textContent = `${downloadItem.progress}%`;
+        progressBar.style.width = `${downloadItem.progress}%`;
+        
+        if (downloadItem.loaded && downloadItem.total) {
+            const speed = calculateDownloadSpeed(downloadItem);
+            infoDiv.textContent = `${formatFileSize(downloadItem.loaded)} / ${formatFileSize(downloadItem.total)} • ${speed}`;
+        }
+    } else if (downloadItem.status === 'success') {
+        statusSpan.textContent = '✅ Complete';
+        statusSpan.style.color = '#48bb78';
+        progressBar.style.width = '100%';
+        progressBar.style.background = '#48bb78';
+        infoDiv.textContent = 'Checksum verified';
+    } else if (downloadItem.status === 'error') {
+        statusSpan.textContent = '❌ Failed';
+        statusSpan.style.color = '#f56565';
+        progressBar.style.background = '#f56565';
+        infoDiv.textContent = downloadItem.error || 'Download failed';
+    }
+}
+
+function hideDownloadProgress(downloadItem) {
+    const itemDiv = document.getElementById(`download-${downloadItem.id}`);
+    if (itemDiv) {
+        itemDiv.style.animation = 'fadeOut 0.3s';
+        setTimeout(() => {
+            itemDiv.remove();
+            
+            // Remove container if no more downloads
+            const progressDiv = document.getElementById('downloadProgress');
+            if (progressDiv && progressDiv.children.length === 0) {
+                progressDiv.remove();
+            }
+        }, 300);
+    }
+    
+    // Remove from queue
+    const index = downloadQueue.findIndex(item => item.id === downloadItem.id);
+    if (index > -1) {
+        downloadQueue.splice(index, 1);
+    }
+}
+
+function calculateDownloadSpeed(downloadItem) {
+    const elapsed = (Date.now() - downloadItem.startTime) / 1000;
+    const speed = downloadItem.loaded / elapsed;
+    return formatFileSize(speed) + '/s';
+}
+
+// Browser exit prevention and activity indicator
+function updateBeforeUnloadHandler() {
+    if (activeTransfers > 0) {
+        window.onbeforeunload = (e) => {
+            const message = 'You have active file transfers. Are you sure you want to leave?';
+            e.returnValue = message;
+            return message;
+        };
+        showActivityIndicator();
+    } else {
+        window.onbeforeunload = null;
+        hideActivityIndicator();
+    }
+}
+
+function showActivityIndicator() {
+    let indicator = document.getElementById('activityIndicator');
+    if (!indicator) {
+        indicator = document.createElement('div');
+        indicator.id = 'activityIndicator';
+        indicator.className = 'activity-indicator';
+        indicator.innerHTML = `
+            <div class="activity-spinner"></div>
+            <span id="activityText">Transferring files...</span>
+        `;
+        document.body.appendChild(indicator);
+    }
+    
+    const activeUploads = uploadQueue.filter(item => item.status === 'uploading' || item.status === 'waiting').length;
+    const activeDownloads = downloadQueue.filter(item => item.status === 'downloading').length;
+    
+    const text = document.getElementById('activityText');
+    if (activeUploads > 0 && activeDownloads > 0) {
+        text.textContent = `${activeUploads} uploads, ${activeDownloads} downloads`;
+    } else if (activeUploads > 0) {
+        text.textContent = `${activeUploads} file${activeUploads !== 1 ? 's' : ''} uploading`;
+    } else if (activeDownloads > 0) {
+        text.textContent = `${activeDownloads} file${activeDownloads !== 1 ? 's' : ''} downloading`;
+    }
+}
+
+function hideActivityIndicator() {
+    const indicator = document.getElementById('activityIndicator');
+    if (indicator) {
+        indicator.style.animation = 'fadeOut 0.3s';
+        setTimeout(() => indicator.remove(), 300);
+    }
+}
+
+// Username management functions
+function showUsernameModal() {
+    const modal = document.getElementById('usernameModal');
+    modal.style.display = 'flex';
+    
+    const input = document.getElementById('usernameInput');
+    input.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') {
+            setUsername();
+        }
+    });
+    input.focus();
+}
+
+function setUsername() {
+    const input = document.getElementById('usernameInput');
+    const username = input.value.trim();
+    
+    if (!username || username.length < 2) {
+        alert('Please enter a username (at least 2 characters)');
+        return;
+    }
+    
+    // Validate username (alphanumeric + basic chars only)
+    if (!/^[a-zA-Z0-9_-]+$/.test(username)) {
+        alert('Username can only contain letters, numbers, underscores, and hyphens');
+        return;
+    }
+    
+    currentUsername = username;
+    localStorage.setItem('shareOTronUsername', username);
+    
+    // Hide modal and start app
+    document.getElementById('usernameModal').style.display = 'none';
+    showUserInfo();
+    init();
+}
+
+function showUserInfo() {
+    const userInfo = document.getElementById('userInfo');
+    const usernameDisplay = document.getElementById('usernameDisplay');
+    
+    usernameDisplay.textContent = currentUsername;
+    userInfo.style.display = 'flex';
+}
+
+function logout() {
+    if (activeTransfers > 0) {
+        if (!confirm('You have active transfers. Are you sure you want to logout?')) {
+            return;
+        }
+    }
+    
+    // Stop auto-sync if active
+    stopAutoSyncSilently();
+    
+    localStorage.removeItem('shareOTronUsername');
+    currentUsername = null;
+    
+    // Hide user info and show login modal
+    document.getElementById('userInfo').style.display = 'none';
+    showUsernameModal();
+}
+
+// Auto-sync functionality with local folder watching
+let autoSyncActive = false;
+let localFolderHandle = null;
+let firefoxFolderFiles = null; // For Firefox folder monitoring
+let syncInterval = null;
+let lastSyncState = new Map(); // Track file states for rsync-style sync
+let syncQueue = [];
+let isSyncing = false;
+let syncMethod = null; // 'filesystem-api' or 'firefox'
+let syncIntervalTime = 30000; // Default 30 seconds
+let localFolderName = '';
+
+// Sync history tracking
+let syncHistory = [];
+const MAX_SYNC_HISTORY = 50; // Store the local folder name for server structure
+
+async function checkAutoSyncStatus() {
+    // Restore local folder name from storage
+    const savedFolderName = localStorage.getItem('localFolderName');
+    if (savedFolderName) {
+        localFolderName = savedFolderName;
+    }
+    
+    // Detect browser capabilities
+    if ('showDirectoryPicker' in window) {
+        syncMethod = 'filesystem-api';
+        // Check if we have a saved folder handle in IndexedDB
+        const savedHandle = await getSavedFolderHandle();
+        if (savedHandle) {
+            localFolderHandle = savedHandle;
+            localFolderName = savedHandle.name;
+            autoSyncActive = true;
+            updateAutoSyncUI();
+            startLocalFolderSync();
+        }
+    } else {
+        syncMethod = 'firefox';
+        // For Firefox, check if we have saved sync state
+        const savedState = localStorage.getItem('autoSyncActive');
+        if (savedState === 'true') {
+            autoSyncActive = true;
+            updateAutoSyncUI();
+            if (localFolderName) {
+                showNotification(`📁 Auto-sync ready: ${localFolderName} - Click to refresh`, 'info');
+            } else {
+                showNotification('📁 Auto-sync ready - Select folder to resume', 'info');
+            }
+        }
+    }
+}
+
+function toggleAutoSync() {
+    if (autoSyncActive) {
+        if (syncMethod === 'firefox') {
+            // For Firefox, re-select folder to get fresh file list
+            document.getElementById('folderInput').click();
+        } else {
+            stopAutoSync();
+        }
+    } else {
+        showAutoSyncModal();
+    }
+}
+
+async function showAutoSyncModal() {
+    if (syncMethod === 'filesystem-api') {
+        // Chrome/Edge - Use File System Access API
+        try {
+            // Request folder access
+            const dirHandle = await window.showDirectoryPicker({
+                mode: 'read',
+                startIn: 'documents'
+            });
+            
+            // Request permission
+            const permission = await dirHandle.requestPermission({ mode: 'read' });
+            if (permission !== 'granted') {
+                alert('Permission denied to access folder');
+                return;
+            }
+            
+            localFolderHandle = dirHandle;
+            localFolderName = dirHandle.name;
+            await saveFolderHandle(dirHandle);
+            
+            // Start syncing
+            autoSyncActive = true;
+            updateAutoSyncUI();
+            startLocalFolderSync();
+            
+            showNotification(`🔄 Auto-sync enabled: ${dirHandle.name}`, 'success');
+            
+            // Don't navigate to auto-sync folder yet - wait for first sync
+            // const autoSyncPath = `/${currentUsername}/__auto-sync/${dirHandle.name}`;
+            // await browse(autoSyncPath);
+        } catch (error) {
+            if (error.name !== 'AbortError') {
+                console.error('Error selecting folder:', error);
+                alert('Error selecting folder: ' + error.message);
+            }
+        }
+    } else {
+        // Firefox - Use folder input
+        document.getElementById('folderInput').click();
+    }
+}
+
+// Firefox folder selection handler
+async function handleFolderSelect(event) {
+    const files = Array.from(event.target.files);
+    if (files.length === 0) return;
+    
+    firefoxFolderFiles = files;
+    autoSyncActive = true;
+    localStorage.setItem('autoSyncActive', 'true');
+    
+    // Get folder name from first file path
+    const firstPath = files[0].webkitRelativePath || files[0].name;
+    localFolderName = firstPath.split('/')[0];
+    localStorage.setItem('localFolderName', localFolderName);
+    
+    // Save Firefox files for re-sync
+    saveFirefoxFiles(files);
+    
+    updateAutoSyncUI();
+    
+    showNotification(`🔄 Auto-sync enabled: ${localFolderName}`, 'success');
+    if (syncMethod === 'firefox') {
+        showNotification('📌 Firefox: Click Auto-Sync to refresh', 'info');
+    }
+    
+    // Don't navigate to auto-sync folder yet - wait for first sync
+    // const autoSyncPath = `/${currentUsername}/__auto-sync/${localFolderName}`;
+    // await browse(autoSyncPath);
+    
+    // Start Firefox sync with progress
+    await syncFirefoxFolder();
+}
+
+// Save/restore Firefox files for re-sync
+function saveFirefoxFiles(files) {
+    const fileData = files.map(file => ({
+        name: file.name,
+        webkitRelativePath: file.webkitRelativePath,
+        size: file.size,
+        lastModified: file.lastModified,
+        type: file.type
+    }));
+    localStorage.setItem('firefoxFolderFiles', JSON.stringify(fileData));
+}
+
+function getSavedFirefoxFiles() {
+    try {
+        const savedData = localStorage.getItem('firefoxFolderFiles');
+        if (!savedData) return null;
+        
+        const fileData = JSON.parse(savedData);
+        // Note: We can't reconstruct File objects, so this is just for reference
+        // Firefox users will need to re-select for fresh sync
+        return fileData;
+    } catch (error) {
+        console.error('Error getting saved Firefox files:', error);
+        return null;
+    }
+}
+
+// Firefox folder sync with progress
+async function syncFirefoxFolder() {
+    if (!firefoxFolderFiles || isSyncing) return;
+    
+    isSyncing = true;
+    const currentState = new Map();
+    
+    // Show sync progress
+    showSyncProgress('Scanning files...', 0, 0);
+    
+    try {
+        console.log(`🦊 Firefox sync starting - Processing ${firefoxFolderFiles.length} files for user: ${currentUsername}, folder: ${localFolderName}`);
+        
+        // Process all files from the folder
+        for (const file of firefoxFolderFiles) {
+            const relativePath = file.webkitRelativePath || file.name;
+            
+            // Skip hidden files
+            if (file.name.startsWith('.')) continue;
+            
+            // Store file info
+            currentState.set(relativePath, {
+                name: file.name,
+                size: file.size,
+                modified: file.lastModified,
+                file: file,
+                path: relativePath
+            });
+        }
+        
+        // Compare with last state and queue changes
+        const changes = detectChanges(lastSyncState, currentState);
+        
+        if (changes.length > 0) {
+            console.log(`Detected ${changes.length} changes to sync`);
+            updateSyncProgress(`Syncing ${changes.length} file(s)...`, 0, changes.length);
+            
+            // Process each changed file with progress
+            for (let i = 0; i < changes.length; i++) {
+                const change = changes[i];
+                if (change.type === 'add' || change.type === 'modify') {
+                    updateSyncProgress(`Syncing: ${change.name}`, i, changes.length);
+                    await syncFirefoxFileToServer(change.file, change.path);
+                    updateSyncProgress(`Syncing: ${change.name}`, i + 1, changes.length);
+                }
+            }
+            
+            showNotification(`✅ Synced ${changes.length} file(s)`, 'success');
+        } else {
+            updateSyncProgress('All files up to date', 1, 1);
+            setTimeout(() => hideSyncProgress(), 1000);
+        }
+        
+        // Update last state
+        lastSyncState = currentState;
+        
+        // Add to sync history
+        addToSyncHistory('Firefox Sync', changes.length, 'success');
+        
+        // Just refresh the current view after sync
+        if (changes.length > 0) {
+            console.log('🔄 Refreshing file view after sync');
+            await browse();
+        }
+        
+    } catch (error) {
+        console.error('Firefox sync error:', error);
+        showNotification('❌ Sync error: ' + error.message, 'error');
+        
+        // Add failed sync to history
+        addToSyncHistory('Firefox Sync', 0, 'failed', error.message);
+    } finally {
+        isSyncing = false;
+        setTimeout(() => hideSyncProgress(), 2000);
+    }
+}
+
+async function syncFirefoxFileToServer(file, relativePath) {
+    try {
+        // Calculate checksum
+        const arrayBuffer = await file.arrayBuffer();
+        const checksum = await calculateChecksum(arrayBuffer);
+        
+        // Check if file needs syncing
+        const needsSync = await checkNeedsSync(relativePath, checksum);
+        
+        if (!needsSync) {
+            console.log(`File ${relativePath} is already in sync`);
+            return;
+        }
+        
+        // Create form data with auto-sync folder structure
+        const formData = new FormData();
+        formData.append('files', file);
+        formData.append('username', currentUsername);
+        formData.append('relativePath', relativePath);
+        formData.append('checksum', checksum);
+        formData.append('autoSync', 'true');
+        formData.append('localFolderName', localFolderName);
+        
+        console.log(`📤 Uploading: user=${currentUsername}, autoSync=true, folder=${localFolderName}, path=${relativePath}`);
+        
+        const targetPath = currentPath || sharedFolders[0]?.path;
+        formData.append('path', targetPath);
+        
+        // Upload file
+        const response = await fetch('/api/upload', {
+            method: 'POST',
+            body: formData
+        });
+        
+        if (response.ok) {
+            console.log(`✅ Synced successfully: ${relativePath}`);
+            showNotification(`✅ Synced: ${file.name}`, 'success');
+        } else {
+            console.error(`❌ Upload failed for ${relativePath}: ${response.status} ${response.statusText}`);
+            console.error(`Failed to sync ${relativePath}`);
+        }
+        
+    } catch (error) {
+        console.error(`Error syncing file ${relativePath}:`, error);
+    }
+}
+
+// IndexedDB for persisting folder handle
+async function saveFolderHandle(handle) {
+    const db = await openSyncDB();
+    const tx = db.transaction(['folders'], 'readwrite');
+    await tx.objectStore('folders').put({ id: 'sync-folder', handle, username: currentUsername });
+}
+
+async function getSavedFolderHandle() {
+    try {
+        const db = await openSyncDB();
+        const tx = db.transaction(['folders'], 'readonly');
+        const data = await tx.objectStore('folders').get('sync-folder');
+        
+        if (data && data.username === currentUsername) {
+            // Verify we still have permission
+            const permission = await data.handle.queryPermission({ mode: 'read' });
+            if (permission === 'granted') {
+                return data.handle;
+            }
+        }
+    } catch (error) {
+        console.error('Error retrieving folder handle:', error);
+    }
+    return null;
+}
+
+async function openSyncDB() {
+    return new Promise((resolve, reject) => {
+        const request = indexedDB.open('ShareOTronSync', 1);
+        
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => resolve(request.result);
+        
+        request.onupgradeneeded = (event) => {
+            const db = event.target.result;
+            if (!db.objectStoreNames.contains('folders')) {
+                db.createObjectStore('folders', { keyPath: 'id' });
+            }
+        };
+    });
+}
+
+// Start monitoring and syncing local folder (Chrome/Edge)
+async function startLocalFolderSync() {
+    if (!localFolderHandle) return;
+    
+    // Initial scan
+    await scanAndSyncFolder();
+    
+    // Set up periodic scanning based on user setting
+    if (syncIntervalTime > 0) {
+        syncInterval = setInterval(async () => {
+            if (!isSyncing) {
+                await scanAndSyncFolder();
+            }
+        }, syncIntervalTime);
+        
+        const intervalText = document.getElementById('syncInterval').options[document.getElementById('syncInterval').selectedIndex].text;
+        showNotification(`📁 Monitoring: ${localFolderName} (${intervalText})`, 'info');
+    } else {
+        showNotification(`📁 Manual sync: ${localFolderName}`, 'info');
+    }
+}
+
+// Scan folder and sync changes (rsync-style) with progress
+async function scanAndSyncFolder() {
+    if (!localFolderHandle || isSyncing) return;
+    
+    isSyncing = true;
+    const currentState = new Map();
+    
+    // Show sync progress
+    showSyncProgress('Scanning files...', 0, 0);
+    
+    try {
+        // Scan all files in folder
+        await scanDirectory(localFolderHandle, '', currentState);
+        
+        // Compare with last state and queue changes
+        const changes = detectChanges(lastSyncState, currentState);
+        
+        if (changes.length > 0) {
+            console.log(`Detected ${changes.length} changes to sync`);
+            updateSyncProgress(`Syncing ${changes.length} file(s)...`, 0, changes.length);
+            
+            // Process each changed file with progress
+            for (let i = 0; i < changes.length; i++) {
+                const change = changes[i];
+                if (change.type === 'add' || change.type === 'modify') {
+                    updateSyncProgress(`Syncing: ${change.name}`, i, changes.length);
+                    await syncFileToServer(change.handle, change.path);
+                    updateSyncProgress(`Syncing: ${change.name}`, i + 1, changes.length);
+                }
+            }
+            
+            showNotification(`✅ Synced ${changes.length} file(s)`, 'success');
+        } else {
+            updateSyncProgress('All files up to date', 1, 1);
+            setTimeout(() => hideSyncProgress(), 1000);
+        }
+        
+        // Update last state
+        lastSyncState = currentState;
+        
+        // Add to sync history
+        addToSyncHistory('Chrome/Edge Sync', changes.length, 'success');
+        
+        // Just refresh the current view after sync
+        if (changes.length > 0) {
+            console.log('🔄 Refreshing file view after sync');
+            await browse();
+        }
+        
+    } catch (error) {
+        console.error('Sync error:', error);
+        showNotification('❌ Sync error: ' + error.message, 'error');
+        
+        // Add failed sync to history
+        addToSyncHistory('Chrome/Edge Sync', 0, 'failed', error.message);
+    } finally {
+        isSyncing = false;
+        setTimeout(() => hideSyncProgress(), 2000);
+    }
+}
+
+async function scanDirectory(dirHandle, path, stateMap) {
+    for await (const entry of dirHandle.values()) {
+        const entryPath = path ? `${path}/${entry.name}` : entry.name;
+        
+        if (entry.kind === 'file') {
+            // Skip hidden files and system files
+            if (entry.name.startsWith('.') || entry.name === 'Thumbs.db') continue;
+            
+            const file = await entry.getFile();
+            
+            // Store file info for comparison
+            stateMap.set(entryPath, {
+                name: entry.name,
+                size: file.size,
+                modified: file.lastModified,
+                handle: entry,
+                path: entryPath
+            });
+        } else if (entry.kind === 'directory') {
+            // Recursively scan subdirectories
+            await scanDirectory(entry, entryPath, stateMap);
+        }
+    }
+}
+
+function detectChanges(oldState, newState) {
+    const changes = [];
+    
+    // Check for new or modified files
+    for (const [path, newInfo] of newState) {
+        const oldInfo = oldState.get(path);
+        
+        if (!oldInfo) {
+            // New file
+            changes.push({ type: 'add', ...newInfo });
+        } else if (oldInfo.size !== newInfo.size || oldInfo.modified !== newInfo.modified) {
+            // Modified file
+            changes.push({ type: 'modify', ...newInfo });
+        }
+    }
+    
+    // Check for deleted files (optional, we're doing unidirectional sync)
+    for (const [path, oldInfo] of oldState) {
+        if (!newState.has(path)) {
+            changes.push({ type: 'delete', path });
+        }
+    }
+    
+    return changes;
+}
+
+async function queueFileForSync(fileHandle, relativePath) {
+    syncQueue.push({ fileHandle, relativePath });
+}
+
+async function processSyncQueue() {
+    while (syncQueue.length > 0) {
+        const item = syncQueue.shift();
+        await syncFileToServer(item.fileHandle, item.relativePath);
+    }
+}
+
+async function syncFileToServer(fileHandle, relativePath) {
+    try {
+        const file = await fileHandle.getFile();
+        
+        // Calculate checksum
+        const arrayBuffer = await file.arrayBuffer();
+        const checksum = await calculateChecksum(arrayBuffer);
+        
+        // Check if file needs syncing (compare with server checksum)
+        const needsSync = await checkNeedsSync(relativePath, checksum);
+        
+        if (!needsSync) {
+            console.log(`File ${relativePath} is already in sync`);
+            return;
+        }
+        
+        // Create form data with file and auto-sync structure
+        const formData = new FormData();
+        formData.append('files', file);
+        formData.append('username', currentUsername);
+        formData.append('relativePath', relativePath);
+        formData.append('checksum', checksum);
+        formData.append('autoSync', 'true');
+        formData.append('localFolderName', localFolderName);
+        
+        // Determine target path (user's folder in current shared folder)
+        const targetPath = currentPath || sharedFolders[0]?.path;
+        formData.append('path', targetPath);
+        
+        // Upload file
+        const response = await fetch('/api/upload', {
+            method: 'POST',
+            body: formData
+        });
+        
+        if (response.ok) {
+            const result = await response.json();
+            console.log(`Synced: ${relativePath}`);
+            showNotification(`✅ Synced: ${file.name}`, 'success');
+        } else {
+            console.error(`Failed to sync ${relativePath}`);
+        }
+        
+    } catch (error) {
+        console.error(`Error syncing file ${relativePath}:`, error);
+    }
+}
+
+async function checkNeedsSync(relativePath, localChecksum) {
+    try {
+        // Check with server if file exists and matches checksum
+        const response = await fetch('/api/checksync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                username: currentUsername,
+                relativePath,
+                checksum: localChecksum,
+                localFolderName: localFolderName
+            })
+        });
+        
+        if (response.ok) {
+            const data = await response.json();
+            return data.needsSync;
+        }
+    } catch (error) {
+        console.error('Error checking sync status:', error);
+    }
+    
+    // If check fails, assume it needs sync
+    return true;
+}
+
+async function stopAutoSync() {
+    if (syncInterval) {
+        clearInterval(syncInterval);
+        syncInterval = null;
+    }
+    
+    if (syncMethod === 'filesystem-api') {
+        // Clear saved folder handle for Chrome/Edge
+        try {
+            const db = await openSyncDB();
+            const tx = db.transaction(['folders'], 'readwrite');
+            await tx.objectStore('folders').delete('sync-folder');
+        } catch (error) {
+            console.error('Error clearing folder handle:', error);
+        }
+        localFolderHandle = null;
+    } else {
+        // Clear Firefox state
+        localStorage.removeItem('autoSyncActive');
+        firefoxFolderFiles = null;
+        
+        // Clear the file input
+        const folderInput = document.getElementById('folderInput');
+        folderInput.value = '';
+    }
+    
+    autoSyncActive = false;
+    lastSyncState.clear();
+    syncQueue = [];
+    
+    updateAutoSyncUI();
+    showNotification('⏹️ Auto-sync stopped', 'info');
+}
+
+async function stopAutoSyncSilently() {
+    if (!autoSyncActive) return;
+    
+    if (syncInterval) {
+        clearInterval(syncInterval);
+        syncInterval = null;
+    }
+    
+    if (syncMethod === 'firefox') {
+        localStorage.removeItem('autoSyncActive');
+        firefoxFolderFiles = null;
+    }
+    
+    localFolderHandle = null;
+    autoSyncActive = false;
+    lastSyncState.clear();
+    syncQueue = [];
+}
+
+function updateAutoSyncUI() {
+    const btn = document.getElementById('autoSyncBtn');
+    const icon = document.getElementById('autoSyncIcon');
+    const syncNowBtn = document.getElementById('syncNowBtn');
+    const syncHistoryBtn = document.getElementById('syncHistoryBtn');
+    const syncIntervalSelect = document.getElementById('syncInterval');
+    
+    if (autoSyncActive) {
+        btn.classList.add('active');
+        btn.style.background = '#48bb78';
+        icon.textContent = '🔄';
+        syncNowBtn.style.display = 'inline-block';
+        syncHistoryBtn.style.display = 'inline-block';
+        syncIntervalSelect.style.display = 'inline-block';
+        
+        if (syncMethod === 'firefox') {
+            btn.title = 'Auto-sync active (Firefox mode) - Click to re-select folder';
+            syncNowBtn.textContent = '🔄 Re-sync';
+        } else {
+            btn.title = 'Auto-sync active - Click to stop';
+            syncNowBtn.textContent = '🔄 Sync Now';
+        }
+    } else {
+        btn.classList.remove('active');
+        btn.style.background = '#667eea';
+        icon.textContent = '📂';
+        syncNowBtn.style.display = 'none';
+        syncHistoryBtn.style.display = 'none';
+        syncIntervalSelect.style.display = 'none';
+        
+        if (syncMethod === 'firefox') {
+            btn.title = 'Auto-sync inactive - Click to select folder (Firefox mode)';
+        } else {
+            btn.title = 'Auto-sync inactive - Click to setup';
+        }
+    }
+}
+
+// Sync progress UI functions
+function showSyncProgress(message, current, total) {
+    const progressBar = document.getElementById('syncProgressBar');
+    const messageEl = document.getElementById('syncProgressMessage');
+    const counterEl = document.getElementById('syncProgressCounter');
+    const fillEl = document.getElementById('syncProgressFill');
+    
+    messageEl.textContent = message;
+    counterEl.textContent = `${current}/${total}`;
+    
+    const percentage = total > 0 ? (current / total) * 100 : 0;
+    fillEl.style.width = `${percentage}%`;
+    
+    progressBar.style.display = 'block';
+}
+
+function updateSyncProgress(message, current, total) {
+    const messageEl = document.getElementById('syncProgressMessage');
+    const counterEl = document.getElementById('syncProgressCounter');
+    const fillEl = document.getElementById('syncProgressFill');
+    
+    if (messageEl) messageEl.textContent = message;
+    if (counterEl) counterEl.textContent = `${current}/${total}`;
+    
+    const percentage = total > 0 ? (current / total) * 100 : 0;
+    if (fillEl) fillEl.style.width = `${percentage}%`;
+}
+
+function hideSyncProgress() {
+    const progressBar = document.getElementById('syncProgressBar');
+    if (progressBar) {
+        progressBar.style.animation = 'slideOutDown 0.3s ease';
+        setTimeout(() => {
+            progressBar.style.display = 'none';
+            progressBar.style.animation = '';
+        }, 300);
+    }
+}
+
+// Manual sync trigger
+async function forceSyncNow() {
+    if (isSyncing) return;
+    
+    const syncNowBtn = document.getElementById('syncNowBtn');
+    syncNowBtn.classList.add('syncing');
+    syncNowBtn.disabled = true;
+    
+    try {
+        if (syncMethod === 'filesystem-api') {
+            await scanAndSyncFolder();
+        } else {
+            // For Firefox, trigger sync with existing files
+            if (firefoxFolderFiles && localFolderName) {
+                await syncFirefoxFolder();
+            } else {
+                document.getElementById('folderInput').click();
+            }
+        }
+    } finally {
+        syncNowBtn.classList.remove('syncing');
+        syncNowBtn.disabled = false;
+    }
+}
+
+// Sync interval control
+function updateSyncInterval() {
+    const select = document.getElementById('syncInterval');
+    syncIntervalTime = parseInt(select.value);
+    
+    // Restart interval with new timing
+    if (syncInterval) {
+        clearInterval(syncInterval);
+        syncInterval = null;
+    }
+    
+    if (syncIntervalTime > 0 && autoSyncActive && syncMethod === 'filesystem-api') {
+        startLocalFolderSync();
+        showNotification(`🔄 Sync interval: ${select.options[select.selectedIndex].text}`, 'info');
+    }
+}
+
+// Sync History Functions
+function addToSyncHistory(type, fileCount, status, errorMessage = null) {
+    const historyEntry = {
+        id: Date.now(),
+        timestamp: new Date(),
+        type: type,
+        fileCount: fileCount,
+        status: status,
+        folderName: localFolderName,
+        errorMessage: errorMessage
+    };
+    
+    syncHistory.unshift(historyEntry); // Add to beginning
+    
+    // Keep only last 50 entries
+    if (syncHistory.length > MAX_SYNC_HISTORY) {
+        syncHistory = syncHistory.slice(0, MAX_SYNC_HISTORY);
+    }
+    
+    // Save to localStorage
+    localStorage.setItem('syncHistory', JSON.stringify(syncHistory));
+}
+
+function loadSyncHistory() {
+    try {
+        const saved = localStorage.getItem('syncHistory');
+        if (saved) {
+            syncHistory = JSON.parse(saved);
+        }
+    } catch (error) {
+        console.error('Error loading sync history:', error);
+        syncHistory = [];
+    }
+}
+
+function showSyncHistory() {
+    const historyModal = document.getElementById('syncHistoryModal');
+    const historyList = document.getElementById('syncHistoryList');
+    
+    if (syncHistory.length === 0) {
+        historyList.innerHTML = '<div class="history-empty">No sync history yet</div>';
+    } else {
+        historyList.innerHTML = syncHistory.map(entry => {
+            const time = new Date(entry.timestamp).toLocaleString();
+            const statusIcon = entry.status === 'success' ? '✅' : entry.status === 'failed' ? '❌' : 'ℹ️';
+            const statusText = entry.status === 'success' ? 
+                `${entry.fileCount} file(s) synced` : 
+                entry.status === 'failed' ? 
+                `Failed: ${entry.errorMessage || 'Unknown error'}` : 
+                'In progress';
+            
+            return `
+                <div class="history-entry ${entry.status}">
+                    <div class="history-header">
+                        <span class="history-status">${statusIcon}</span>
+                        <span class="history-type">${entry.type}</span>
+                        <span class="history-time">${time}</span>
+                    </div>
+                    <div class="history-details">
+                        <span class="history-folder">📁 ${entry.folderName}</span>
+                        <span class="history-result">${statusText}</span>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+    
+    historyModal.style.display = 'flex';
+}
+
+function hideSyncHistory() {
+    document.getElementById('syncHistoryModal').style.display = 'none';
+}
+
+function clearSyncHistory() {
+    if (confirm('Clear all sync history?')) {
+        syncHistory = [];
+        localStorage.removeItem('syncHistory');
+        showSyncHistory(); // Refresh the display
+    }
+}
+
 // Initialize drag and drop when page loads
 document.addEventListener('DOMContentLoaded', () => {
     init();
     initDragAndDrop();
     initAutoRefresh();
+    loadSyncHistory();
+    
+    // Add fadeOut animation
+    const animStyle = document.createElement('style');
+    animStyle.textContent += `
+        @keyframes fadeOut {
+            from { opacity: 1; transform: translateX(0); }
+            to { opacity: 0; transform: translateX(20px); }
+        }
+    `;
+    document.head.appendChild(animStyle);
 });

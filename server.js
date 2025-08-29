@@ -5,6 +5,9 @@ const multer = require('multer');
 const cors = require('cors');
 const { exec } = require('child_process');
 const { promisify } = require('util');
+const crypto = require('crypto');
+const jwt = require('jsonwebtoken');
+const chokidar = require('chokidar');
 const execAsync = promisify(exec);
 const configManager = require('./config');
 const authManager = require('./auth');
@@ -15,10 +18,53 @@ const PORT = 3000;
 
 // Initialize config on startup
 let SHARED_FOLDERS = [];
+let watchFolders = new Map(); // Map of username -> { watchPath, targetFolder, watcher }
+
 (async () => {
   await configManager.load();
   SHARED_FOLDERS = configManager.getFolders();
+  await initializeUserPaths();
 })();
+
+// Initialize user paths and auto-sync folders
+async function initializeUserPaths() {
+  try {
+    for (const folder of SHARED_FOLDERS) {
+      const basePath = folder.path;
+      
+      // Check if base shared folder exists
+      try {
+        await fs.access(basePath);
+      } catch (error) {
+        console.log(`Creating shared folder: ${basePath}`);
+        await fs.mkdir(basePath, { recursive: true });
+      }
+      
+      // Scan for existing users and create __auto-sync folders if needed
+      try {
+        const entries = await fs.readdir(basePath, { withFileTypes: true });
+        for (const entry of entries) {
+          if (entry.isDirectory() && !entry.name.startsWith('.')) {
+            const userPath = path.join(basePath, entry.name);
+            const autoSyncPath = path.join(userPath, '__auto-sync');
+            
+            // Create __auto-sync folder if it doesn't exist
+            try {
+              await fs.access(autoSyncPath);
+            } catch (error) {
+              console.log(`Creating auto-sync folder for user: ${entry.name}`);
+              await fs.mkdir(autoSyncPath, { recursive: true });
+            }
+          }
+        }
+      } catch (error) {
+        console.log(`No existing users found in ${basePath}`);
+      }
+    }
+  } catch (error) {
+    console.error('Error initializing user paths:', error);
+  }
+}
 
 app.use(cors());
 app.use(express.json());
@@ -27,10 +73,118 @@ app.use(express.static('public'));
 const storage = multer.diskStorage({
   destination: async (req, file, cb) => {
     const uploadPath = req.body.path || SHARED_FOLDERS[0].path;
-    cb(null, uploadPath);
+    const username = req.body.username;
+    const relativePath = req.body.relativePath;
+    const isAutoSync = req.body.autoSync === 'true';
+    const localFolderName = req.body.localFolderName;
+    
+    console.log(`📤 Upload request - User: ${username}, AutoSync: ${isAutoSync}, Folder: ${localFolderName}, Path: ${relativePath}`);
+    
+    // Create user subfolder if username provided
+    if (username) {
+      let userPath = path.join(uploadPath, username);
+      
+      // Ensure user folder exists with safety checks
+      if (username.match(/^[a-zA-Z0-9_-]+$/) && username.length >= 2) {
+        try {
+          await fs.mkdir(userPath, { recursive: true });
+        } catch (error) {
+          console.error(`Error creating user folder ${userPath}:`, error);
+        }
+      }
+      
+      // For auto-sync, create special folder structure: [username]/__auto-sync/[local-folder-name]
+      if (isAutoSync && localFolderName) {
+        // First ensure user folder exists
+        const baseUserPath = path.join(uploadPath, username);
+        await fs.mkdir(baseUserPath, { recursive: true });
+        
+        // Then ensure __auto-sync folder exists
+        const autoSyncBasePath = path.join(baseUserPath, '__auto-sync');
+        await fs.mkdir(autoSyncBasePath, { recursive: true });
+        
+        // Finally create the local folder name directory
+        userPath = path.join(autoSyncBasePath, localFolderName);
+        await fs.mkdir(userPath, { recursive: true });
+        
+        // If relativePath is provided, maintain folder structure within auto-sync folder
+        if (relativePath) {
+          const relativeDir = path.dirname(relativePath);
+          if (relativeDir && relativeDir !== '.') {
+            userPath = path.join(userPath, relativeDir);
+          }
+        }
+        
+        console.log(`📁 Auto-sync folder structure: ${userPath}`);
+      } else if (relativePath) {
+        // Regular upload with folder structure
+        const relativeDir = path.dirname(relativePath);
+        if (relativeDir && relativeDir !== '.') {
+          userPath = path.join(userPath, relativeDir);
+        }
+      }
+      
+      try {
+        await fs.mkdir(userPath, { recursive: true });
+        console.log(`📁 Upload destination: ${userPath}`);
+        cb(null, userPath);
+      } catch (error) {
+        console.error('Error creating user folder:', error);
+        cb(null, uploadPath);
+      }
+    } else {
+      cb(null, uploadPath);
+    }
   },
-  filename: (req, file, cb) => {
-    cb(null, file.originalname);
+  filename: async (req, file, cb) => {
+    const uploadPath = req.body.path || SHARED_FOLDERS[0].path;
+    const username = req.body.username;
+    const isAutoSync = req.body.autoSync === 'true';
+    const localFolderName = req.body.localFolderName;
+    const relativePath = req.body.relativePath;
+    
+    // Build the full target path based on whether it's auto-sync
+    let targetPath = uploadPath;
+    if (username) {
+      targetPath = path.join(uploadPath, username);
+      
+      if (isAutoSync && localFolderName) {
+        targetPath = path.join(uploadPath, username, '__auto-sync', localFolderName);
+        
+        if (relativePath) {
+          const relativeDir = path.dirname(relativePath);
+          if (relativeDir && relativeDir !== '.') {
+            targetPath = path.join(targetPath, relativeDir);
+          }
+        }
+      } else if (relativePath) {
+        const relativeDir = path.dirname(relativePath);
+        if (relativeDir && relativeDir !== '.') {
+          targetPath = path.join(targetPath, relativeDir);
+        }
+      }
+    }
+    
+    const originalName = file.originalname;
+    
+    try {
+      // Check if file exists and generate unique name if needed
+      const fullPath = path.join(targetPath, originalName);
+      const exists = await fs.access(fullPath).then(() => true).catch(() => false);
+      
+      if (exists) {
+        // Generate 8-character GUID
+        const guid = crypto.randomBytes(4).toString('hex');
+        const ext = path.extname(originalName);
+        const nameWithoutExt = path.basename(originalName, ext);
+        const uniqueName = `${nameWithoutExt}_${guid}${ext}`;
+        cb(null, uniqueName);
+      } else {
+        cb(null, originalName);
+      }
+    } catch (error) {
+      cb(null, originalName);
+    }
   }
 });
 
@@ -60,12 +214,23 @@ app.get('/api/browse', authManager.requireFolderAuth.bind(authManager), async (r
       const filePath = path.join(requestPath, file);
       try {
         const stats = await fs.stat(filePath);
+        
+        // Skip metadata files from display
+        if (file === '.share-o-tron-metadata.json') {
+          continue;
+        }
+        
+        // Get file metadata if it exists
+        const metadata = await getFileMetadata(filePath);
+        
         items.push({
           name: file,
           path: filePath,
           isDirectory: stats.isDirectory(),
           size: stats.size,
-          modified: stats.mtime
+          modified: stats.mtime,
+          uploadedBy: metadata?.uploadedBy || null,
+          uploadDate: metadata?.uploadDate || null
         });
       } catch (err) {
         console.error(`Error accessing ${filePath}:`, err);
@@ -108,17 +273,61 @@ app.get('/api/download', authManager.requireFolderAuth.bind(authManager), async 
       return res.status(400).json({ error: 'Cannot download directories' });
     }
 
+    // Calculate checksum for download verification
+    const fileBuffer = await fs.readFile(filePath);
+    const checksum = crypto.createHash('sha256').update(fileBuffer).digest('hex');
+    
+    // Set checksum header
+    res.setHeader('X-File-Checksum', checksum);
+    res.setHeader('Content-Length', stats.size);
+    
     res.download(filePath);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
 });
 
-app.post('/api/upload', authManager.requireFolderAuth.bind(authManager), upload.array('files'), (req, res) => {
-  res.json({ 
-    message: 'Files uploaded successfully',
-    files: req.files.map(f => f.filename)
-  });
+app.post('/api/upload', authManager.requireFolderAuth.bind(authManager), upload.array('files'), async (req, res) => {
+  try {
+    const uploadedFiles = [];
+    const clientChecksum = req.body.checksum;
+    const username = req.body.username;
+    
+    for (const file of req.files) {
+      // Calculate server-side checksum
+      const fileBuffer = await fs.readFile(file.path);
+      const serverChecksum = crypto.createHash('sha256').update(fileBuffer).digest('hex');
+      
+      // Store file metadata
+      const fileMetadata = {
+        filename: file.filename,
+        originalname: file.originalname,
+        size: file.size,
+        checksum: serverChecksum,
+        uploadedBy: username,
+        uploadDate: new Date().toISOString(),
+        path: file.path
+      };
+      
+      // Save metadata to .metadata file in the same directory
+      await saveFileMetadata(file.path, fileMetadata);
+      
+      uploadedFiles.push({
+        filename: file.filename,
+        size: file.size,
+        checksum: serverChecksum,
+        uploadedBy: username
+      });
+    }
+    
+    res.json({ 
+      message: 'Files uploaded successfully',
+      files: uploadedFiles,
+      checksum: uploadedFiles.length === 1 ? uploadedFiles[0].checksum : null
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
 });
 
 app.post('/api/create-folder', authManager.requireFolderAuth.bind(authManager), async (req, res) => {
@@ -542,6 +751,47 @@ app.post('/api/git/command', authManager.requireFolderAuth.bind(authManager), as
   }
 });
 
+// Helper function to calculate file checksum
+async function calculateFileChecksum(filePath) {
+  const fileBuffer = await fs.readFile(filePath);
+  return crypto.createHash('sha256').update(fileBuffer).digest('hex');
+}
+
+// File metadata management
+async function saveFileMetadata(filePath, metadata) {
+  try {
+    const dir = path.dirname(filePath);
+    const metadataFile = path.join(dir, '.share-o-tron-metadata.json');
+    
+    let allMetadata = {};
+    try {
+      const existing = await fs.readFile(metadataFile, 'utf8');
+      allMetadata = JSON.parse(existing);
+    } catch (error) {
+      // File doesn't exist yet, start fresh
+    }
+    
+    allMetadata[path.basename(filePath)] = metadata;
+    await fs.writeFile(metadataFile, JSON.stringify(allMetadata, null, 2));
+  } catch (error) {
+    console.error('Error saving file metadata:', error);
+  }
+}
+
+async function getFileMetadata(filePath) {
+  try {
+    const dir = path.dirname(filePath);
+    const metadataFile = path.join(dir, '.share-o-tron-metadata.json');
+    const filename = path.basename(filePath);
+    
+    const data = await fs.readFile(metadataFile, 'utf8');
+    const allMetadata = JSON.parse(data);
+    return allMetadata[filename] || null;
+  } catch (error) {
+    return null;
+  }
+}
+
 // CLI Bridge API - For external command line tools
 app.post('/api/cli/auth', async (req, res) => {
   try {
@@ -702,10 +952,209 @@ app.post('/api/cli/files', async (req, res) => {
   }
 });
 
+// Checksum sync endpoint for rsync-style comparison
+app.post('/api/checksync', async (req, res) => {
+  try {
+    const { username, relativePath, checksum, localFolderName } = req.body;
+    
+    if (!username || !relativePath || !checksum) {
+      return res.status(400).json({ error: 'Missing required parameters' });
+    }
+    
+    // Construct the full path to check - use auto-sync structure if localFolderName provided
+    let fullPath;
+    if (localFolderName) {
+      // Auto-sync structure: [shared-folder]/[username]/__auto-sync/[local-folder-name]/[relative-path]
+      const autoSyncPath = path.join(SHARED_FOLDERS[0].path, username, '__auto-sync', localFolderName);
+      fullPath = path.join(autoSyncPath, relativePath);
+    } else {
+      // Regular user folder structure
+      const userFolder = path.join(SHARED_FOLDERS[0].path, username);
+      fullPath = path.join(userFolder, relativePath);
+    }
+    
+    // Check if file exists
+    const exists = await fs.access(fullPath).then(() => true).catch(() => false);
+    
+    if (!exists) {
+      return res.json({ needsSync: true, reason: 'file_not_found' });
+    }
+    
+    // Calculate server file checksum
+    const serverChecksum = await calculateFileChecksum(fullPath);
+    
+    if (serverChecksum !== checksum) {
+      return res.json({ needsSync: true, reason: 'checksum_mismatch' });
+    }
+    
+    // File is in sync
+    res.json({ needsSync: false });
+    
+  } catch (error) {
+    console.error('Checksync error:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Auto-sync functionality (keeping for backward compatibility but simplified)
+async function setupAutoSync(username, watchPath, targetFolder) {
+  try {
+    // Stop existing watcher if any
+    if (watchFolders.has(username)) {
+      const existing = watchFolders.get(username);
+      existing.watcher.close();
+    }
+    
+    // Create target user folder
+    const userTargetPath = path.join(targetFolder, username);
+    await fs.mkdir(userTargetPath, { recursive: true });
+    
+    // Setup file watcher
+    const watcher = chokidar.watch(watchPath, {
+      ignored: /^\./, // ignore dotfiles
+      persistent: true,
+      ignoreInitial: true
+    });
+    
+    watcher.on('add', async (filePath) => {
+      await syncFileToServer(filePath, userTargetPath, username);
+    });
+    
+    watcher.on('error', error => {
+      console.error(`Auto-sync error for ${username}:`, error);
+    });
+    
+    watchFolders.set(username, {
+      watchPath,
+      targetFolder: userTargetPath,
+      watcher
+    });
+    
+    console.log(`Auto-sync enabled for ${username}: ${watchPath} -> ${userTargetPath}`);
+    return true;
+  } catch (error) {
+    console.error('Failed to setup auto-sync:', error);
+    return false;
+  }
+}
+
+async function syncFileToServer(sourceFile, targetDir, username) {
+  try {
+    const filename = path.basename(sourceFile);
+    let targetFile = path.join(targetDir, filename);
+    
+    // Check if file exists and generate unique name if needed
+    const exists = await fs.access(targetFile).then(() => true).catch(() => false);
+    if (exists) {
+      const guid = crypto.randomBytes(4).toString('hex');
+      const ext = path.extname(filename);
+      const nameWithoutExt = path.basename(filename, ext);
+      const uniqueName = `${nameWithoutExt}_${guid}${ext}`;
+      targetFile = path.join(targetDir, uniqueName);
+    }
+    
+    // Copy file
+    await fs.copyFile(sourceFile, targetFile);
+    
+    // Calculate checksum and save metadata
+    const fileBuffer = await fs.readFile(targetFile);
+    const checksum = crypto.createHash('sha256').update(fileBuffer).digest('hex');
+    const stats = await fs.stat(targetFile);
+    
+    const metadata = {
+      filename: path.basename(targetFile),
+      originalname: filename,
+      size: stats.size,
+      checksum,
+      uploadedBy: username,
+      uploadDate: new Date().toISOString(),
+      path: targetFile,
+      autoSynced: true
+    };
+    
+    await saveFileMetadata(targetFile, metadata);
+    
+    console.log(`Auto-synced: ${filename} -> ${path.basename(targetFile)} (${username})`);
+  } catch (error) {
+    console.error('Auto-sync file error:', error);
+  }
+}
+
+// Auto-sync API endpoints
+app.post('/api/autosync/setup', async (req, res) => {
+  try {
+    const { username, watchPath, targetFolder } = req.body;
+    
+    if (!username || !watchPath || !targetFolder) {
+      return res.status(400).json({ error: 'Missing required parameters' });
+    }
+    
+    // Validate target folder is in shared folders
+    const isAllowed = SHARED_FOLDERS.some(folder => targetFolder.startsWith(folder.path));
+    if (!isAllowed) {
+      return res.status(403).json({ error: 'Target folder not allowed' });
+    }
+    
+    // Check if watch path exists
+    const watchExists = await fs.access(watchPath).then(() => true).catch(() => false);
+    if (!watchExists) {
+      return res.status(404).json({ error: 'Watch folder does not exist' });
+    }
+    
+    const success = await setupAutoSync(username, watchPath, targetFolder);
+    
+    if (success) {
+      res.json({ message: 'Auto-sync setup successfully', watchPath, targetFolder: path.join(targetFolder, username) });
+    } else {
+      res.status(500).json({ error: 'Failed to setup auto-sync' });
+    }
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/autosync/stop', async (req, res) => {
+  try {
+    const { username } = req.body;
+    
+    if (watchFolders.has(username)) {
+      const { watcher } = watchFolders.get(username);
+      watcher.close();
+      watchFolders.delete(username);
+      res.json({ message: 'Auto-sync stopped' });
+    } else {
+      res.status(404).json({ error: 'No auto-sync found for user' });
+    }
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/autosync/status', async (req, res) => {
+  try {
+    const { username } = req.query;
+    
+    if (watchFolders.has(username)) {
+      const { watchPath, targetFolder } = watchFolders.get(username);
+      res.json({ 
+        active: true, 
+        watchPath, 
+        targetFolder,
+        username 
+      });
+    } else {
+      res.json({ active: false });
+    }
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Share-O-Tron server running at http://0.0.0.0:${PORT}`);
   console.log('Accessible from any device on your LAN');
   console.log(`Admin panel: http://0.0.0.0:${PORT}/admin.html`);
   console.log('Enhanced Git support enabled');
   console.log('CLI Bridge API available at /api/cli/*');
+  console.log('Auto-sync feature enabled');
 });

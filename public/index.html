@@ -9,7 +9,14 @@
 <body>
     <div class="container">
         <header>
-            <h1>Share-O-Tron</h1>
+            <div class="header-top">
+                <h1>Share-O-Tron <span class="version">v2.0.0 (Aug 29, 2025)</span></h1>
+                <div class="user-info" id="userInfo" style="display: none;">
+                    <span class="user-icon">👤</span>
+                    <span class="username" id="usernameDisplay"></span>
+                    <button onclick="logout()" class="logout-btn">Logout</button>
+                </div>
+            </div>
             <div class="breadcrumb" id="breadcrumb"></div>
         </header>
 
@@ -45,6 +52,28 @@
             <select id="folderSelect" onchange="switchFolder()">
                 <option value="">Select Shared Folder</option>
             </select>
+            
+            <!-- Auto-sync controls -->
+            <div class="autosync-controls">
+                <button onclick="toggleAutoSync()" id="autoSyncBtn" class="autosync-toggle">
+                    <span id="autoSyncIcon">📂</span> Auto-Sync
+                </button>
+                <button onclick="forceSyncNow()" id="syncNowBtn" class="sync-now-btn" style="display: none;">
+                    🔄 Sync Now
+                </button>
+                <button onclick="showSyncHistory()" id="syncHistoryBtn" class="sync-history-btn" style="display: none;">
+                    📈 History
+                </button>
+                <select id="syncInterval" onchange="updateSyncInterval()" class="sync-interval" style="display: none;">
+                    <option value="10000">10s</option>
+                    <option value="30000" selected>30s</option>
+                    <option value="60000">1m</option>
+                    <option value="300000">5m</option>
+                    <option value="0">Manual</option>
+                </select>
+                <!-- Hidden input for Firefox folder selection -->
+                <input type="file" id="folderInput" webkitdirectory directory multiple style="display: none" onchange="handleFolderSelect(event)">
+            </div>
             
             <!-- Last updated indicator -->
             <div class="last-updated" id="lastUpdated">
@@ -92,6 +121,46 @@
         </div>
         <button onclick="showUploadPanel()" class="toast-details">Details</button>
     </div>
+
+    <!-- Sync Progress Bar -->
+    <div class="sync-progress-bar" id="syncProgressBar" style="display: none;">
+        <div class="sync-progress-content">
+            <div class="sync-progress-text">
+                <span id="syncProgressMessage">Syncing files...</span>
+                <span id="syncProgressCounter">0/0</span>
+            </div>
+            <div class="sync-progress-track">
+                <div class="sync-progress-fill" id="syncProgressFill"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Username Login Modal -->
+    <div class="username-modal" id="usernameModal">
+        <div class="username-modal-content">
+            <h2>Welcome to Share-O-Tron</h2>
+            <p>Enter your username to continue:</p>
+            <input type="text" id="usernameInput" placeholder="Enter username" autofocus maxlength="20">
+            <button onclick="setUsername()" id="usernameSubmit">Continue</button>
+        </div>
+    </div>
+
+    <!-- Sync History Modal -->
+    <div class="sync-history-modal" id="syncHistoryModal" style="display: none;">
+        <div class="sync-history-content">
+            <div class="sync-history-header">
+                <h2>📊 Sync History</h2>
+                <div class="sync-history-actions">
+                    <button onclick="clearSyncHistory()" class="btn-small clear-btn">Clear All</button>
+                    <button onclick="hideSyncHistory()" class="btn-small close-btn">×</button>
+                </div>
+            </div>
+            <div class="sync-history-list" id="syncHistoryList">
+                <!-- History entries will be populated here -->
+            </div>
+        </div>
+    </div>
+
 
     <script src="app.js"></script>
 </body>
