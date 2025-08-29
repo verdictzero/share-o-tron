@@ -1,0 +1,28 @@
+# Share-O-Tron Auto-Sync Fixes - Session Export Fri Aug 29 03:23:03 PM EDT 2025
+
+## Changes Made:
+✅ Fixed Firefox auto-sync crypto.subtle issue with fallback hash
+✅ Added server-side user folder creation at startup and on-demand  
+✅ Fixed auto-sync folder structure creation
+✅ Added sync history feature with popup modal
+✅ Fixed re-sync folder selection persistence
+✅ Removed file manager border styling
+✅ Updated dropdown from 'Desktop' to 'Share-O-Tron'
+✅ Added version display v2.0.0 (Aug 29, 2025)
+✅ Added comprehensive debug logging
+
+## Status:
+- Server running at http://localhost:3000
+- Auto-sync now successfully uploads files (6 files uploaded)
+- Folder structure: /home/default/Share-O-Tron/[username]/__auto-sync/[folder-name]/
+- Username and sync paths persist across sessions
+- Sync history tracks all operations
+
+## Latest Git Commit:
+b71ea7e - Fix auto-sync functionality and UI improvements
+
+## Debug Info:
+- Server logs show 6 successful uploads
+- Crypto.subtle fallback working for Firefox on non-HTTPS
+- User folder creation confirmed working
+
